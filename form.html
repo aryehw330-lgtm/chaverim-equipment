@@ -270,7 +270,7 @@ textarea{resize:vertical;min-height:70px}
     <input id="pin-unit" class="pin-inp" type="text" inputmode="numeric" autocomplete="off" placeholder="Unit number" style="font-size:18px;margin-bottom:8px"/>
     <input id="pin-input" class="pin-inp" type="password" autocomplete="off" placeholder="Enter PIN" style="letter-spacing:2px;font-size:18px"/>
     <div id="pin-error" class="pin-err"></div>
-    <button class="pin-btn" onclick="checkPin()">Enter</button>
+    <button id="pin-btn" class="pin-btn" onclick="checkPin()">Enter</button>
     <!-- Hidden Google Identity Services div -->
     <div id="g_id_onload"
          data-client_id="1083295682041-ssk7ah1msjlgrj5o2l6t2astj556mblj.apps.googleusercontent.com"
@@ -790,48 +790,74 @@ function canLogForOthers(isCarAction) {
   return isAdminUser() || isDispatchUser();
 }
 
-async function hashSHA256(str) {
-  var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-  return Array.from(new Uint8Array(buf)).map(function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+// ── PIN sign-in goes in the request body, never in the web address (Dec 21 2026) ──
+function _eqPinLookup(unitNo, pin){
+  return fetch(BASE_URL, {method:'POST', redirect:'follow', credentials:'omit',
+    headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify({action:'getMemberByPin', unit:'BC-' + unitNo, pin:pin})
+  }).then(function(r){ return r.text(); }).then(function(t){ try { return JSON.parse(t); } catch(e) { throw new Error('Bad response'); } });
 }
+// Signed in with a temporary PIN (from an admin): choose your own before going on (same as dispatch).
+function _eqMustPickPin(unit, cur){
+  if (document.getElementById('eq-pick-pin')) return;
+  var o = document.createElement('div'); o.id = 'eq-pick-pin';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:100002;display:flex;align-items:center;justify-content:center;padding:18px;';
+  var inp = 'width:100%;box-sizing:border-box;margin-bottom:10px;padding:13px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:20px;font-weight:700;letter-spacing:4px;text-align:center;';
+  o.innerHTML = '<form style="background:#fff;border-radius:18px;padding:22px 20px;max-width:330px;width:100%;text-align:center;font-family:inherit">'
+    + '<div style="font-size:19px;font-weight:800;color:#1a3a5c">Choose your own PIN</div>'
+    + '<div style="font-size:14px;color:#555;line-height:1.45;margin:8px 0 14px">You signed in with a temporary PIN. Pick 6 digits only you know.</div>'
+    + '<input id="eq-pp1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="New PIN" aria-label="New PIN" style="' + inp + '">'
+    + '<input id="eq-pp2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Again" aria-label="New PIN again" style="' + inp + '">'
+    + '<div id="eq-pp-msg" role="alert" style="min-height:19px;font-size:13.5px;font-weight:700;color:#dc2626;margin-bottom:8px"></div>'
+    + '<button id="eq-pp-btn" type="submit" style="width:100%;padding:13px;border:none;border-radius:11px;background:#1a3a5c;color:#fff;font-size:16px;font-weight:800;cursor:pointer">Save my PIN</button></form>';
+  document.body.appendChild(o);
+  var q = function(x){ return o.querySelector(x); }, say = function(t){ q('#eq-pp-msg').textContent = t; };
+  q('form').onsubmit = function(e){
+    e.preventDefault();
+    var a = q('#eq-pp1').value.trim(), b = q('#eq-pp2').value.trim(), btn = q('#eq-pp-btn');
+    if (btn.disabled) return;
+    if (!/^\d{6}$/.test(a)) return say('It must be 6 digits');
+    if (a.charAt(0) === '0') return say('It can\u2019t start with 0');
+    if (a !== b) return say('The two PINs don\u2019t match');
+    btn.disabled = true; btn.textContent = 'Saving\u2026'; say('');
+    postJ({action:'changeMyPin', unit:unit, currentPin:cur, newPin:a}).then(function(d){
+      if (d && d.ok) { if (d.sess) _eqSaveSess(d.sess); o.remove(); try { showToast('\u2705 Your new PIN is saved'); } catch(x) {} return; }
+      say((d && d.error) || 'Could not save. Try again'); btn.disabled = false; btn.textContent = 'Save my PIN';
+    }).catch(function(){ say('No connection. Try again'); btn.disabled = false; btn.textContent = 'Save my PIN'; });
+  };
+  q('#eq-pp1').focus();
+}
+var _pinBusy = false;
 function checkPin() {
+  if (_pinBusy) return;                       // Enter pressed twice: one check only
   var raw = document.getElementById('pin-input').value.trim();
   var unitEl = document.getElementById('pin-unit');
   var unitNo = unitEl ? String(unitEl.value||'').replace(/\D+/g,'').replace(/^0+(?=\d)/,'') : '';
   var errEl = document.getElementById('pin-input') && document.getElementById('pin-error');
   if (!unitNo) { if (errEl) errEl.textContent = 'Enter your unit number'; if (unitEl) unitEl.focus(); return; }
   if (!raw) return;
+  _pinBusy = true;
+  var pb = document.getElementById('pin-btn'); if (pb) pb.disabled = true;
+  var done = function(){ _pinBusy = false; if (pb) pb.disabled = false; };
   if (errEl) errEl.textContent = 'Checking...';
   // All PIN validation happens server-side — the PIN must belong to this BC #
-  var url = BASE_URL + '?action=getMemberByPin&pin=' + encodeURIComponent(raw) + '&unit=' + encodeURIComponent('BC-' + unitNo);
-  fetch(url, {redirect:'follow', mode:'cors', credentials:'omit'})
-    .then(function(r){ return r.text(); })
-    .then(function(txt) {
-      var d;
-      try { d = JSON.parse(txt); } catch(e) { throw new Error('Bad response'); }
+  _eqPinLookup(unitNo, raw)
+    .then(function(d) {
+      done();
       if (d && d.sess) _eqSaveSess(d.sess);
-      if (d && d.isAdminPin && d.adminLevel > 0) {
-        // Admin or Equipment Team PIN validated server-side
-        userLevel = d.adminLevel;
-        loggedInMember = null;
-        localStorage.setItem('cobc_level', userLevel);
-        localStorage.removeItem('cobc_member_id');
-        document.getElementById('pin-gate').classList.add('hidden');
-        document.getElementById('app').style.display = 'flex';
-        applyAccessLevel();
-        loadData();
-        if (errEl) errEl.textContent = '';
-      } else if (d && d.id) {
+      if (d && d.id) {
         try { localStorage.setItem('cobc_pin_unit', unitNo); } catch(e) {}
         finishMemberLogin(d);
         if (errEl) errEl.textContent = '';
+        if (d.tempPin) setTimeout(function(){ _eqMustPickPin(unitNo, raw); }, 600);
       } else {
-        if (errEl) errEl.textContent = (d && d.locked) ? ('✕ ' + d.error) : '✕ Wrong unit number or PIN';
+        if (errEl) errEl.textContent = (d && (d.locked || d.off)) ? ('✕ ' + d.error) : '✕ Wrong unit number or PIN';
         document.getElementById('pin-input').value = '';
-        setTimeout(function(){ if(errEl) errEl.textContent=''; }, 2000);
+        setTimeout(function(){ if(errEl) errEl.textContent=''; }, (d && d.off) ? 5000 : 2000);
       }
     })
     .catch(function() {
+      done();
       if (errEl) errEl.textContent = '✕ Connection error — try again';
       document.getElementById('pin-input').value = '';
       setTimeout(function(){ if(errEl) errEl.textContent=''; }, 3000);
@@ -2591,18 +2617,6 @@ function openCarBooking() {
     bfSel.innerHTML = myOpt + memberOpts;
     bfSel.value = '';
     document.getElementById('car-book-for-note').style.display = 'none';
-  } else if (isAdminUser() && !loggedInMember) {
-    // cobcadmin special PIN — must pick a member to book for
-    bfWrap.style.display = 'block';
-    var reqOpt = '<option value="">— Select unit to book for —</option>';
-    var memberOpts2 = members.map(function(m) {
-      var mid = (m.id||m.unit||'').toString().replace(/^BC-?/i,'');
-      var mname = ((m.firstName||'')+' '+(m.lastName||'')).trim();
-      return '<option value="'+mid+'">BC-'+mid+(mname?' — '+mname:'')+'</option>';
-    }).join('');
-    bfSel.innerHTML = reqOpt + memberOpts2;
-    bfSel.value = '';
-    document.getElementById('car-book-for-note').style.display = 'none';
   } else {
     bfWrap.style.display = 'none';
   }
@@ -2662,7 +2676,7 @@ function submitCarBooking() {
     memberId   = bfVal;
     memberName = bfMember ? ((bfMember.firstName||'')+' '+(bfMember.lastName||'')).trim() : ('BC-'+bfVal);
   }
-  // cobcadmin special PIN: must have picked a member
+  // Booking for someone else: must have picked a member
   if (!memberId && userLevel >= 3) { showToast('Please select a unit to book for'); return; }
   if (!memberId) { showToast('No member logged in'); return; }
   var btn = document.getElementById('car-submit-btn');
@@ -2814,24 +2828,11 @@ function toggleCarAccess(memberId, hasAccess) {
         var cntEl = document.getElementById('car-access-count');
         if (cntEl) cntEl.textContent = members.filter(function(m){ return m.carAccess; }).length;
         showToast(hasAccess ? '✅ Car access granted' : '🚫 Car access revoked');
-        // Also sync to Firestore so dispatch app stays in sync
-        _syncCarAccessToFirestore(String(memberId), hasAccess);
+        // (The dispatch app reads car access from the member sheet, which the server just saved.)
       } else { showToast('Error: '+(d.error||'Unknown')); }
     }).catch(function(){ showToast('Network error'); });
 }
 
-function _syncCarAccessToFirestore(memberId, hasAccess) {
-  var projectId = 'cobc-dispatch';
-  var apiKey = 'AIzaSyBYAz3ohsJGX_zo-Yq3faZ2m0uv4tfuSl8';
-  var url = 'https://firestore.googleapis.com/v1/projects/' + projectId
-    + '/databases/(default)/documents/members/' + encodeURIComponent(memberId)
-    + '?updateMask.fieldPaths=carAccess&key=' + apiKey;
-  fetch(url, {
-    method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({fields: {carAccess: {booleanValue: hasAccess}}})
-  }).catch(function(){}); // silent fail — Sheet is source of truth for equipment app
-}
 
 // ── Car time helpers ───────────────────────────────────────────────────────────
 function parse12to24(t) {
@@ -3627,7 +3628,7 @@ var _QR_REMEMBER_KEY='cobc_qr_signin', _QR_REMEMBER_MS=12*3600*1000;
 function _qrRemember(m){ try{ localStorage.setItem(_QR_REMEMBER_KEY, JSON.stringify({ m:m, until:Date.now()+_QR_REMEMBER_MS })); }catch(e){} }
 function _qrRemembered(){
   try{ var r=JSON.parse(localStorage.getItem(_QR_REMEMBER_KEY)||'null');
-    if(r && r.m && r.until>Date.now()) return r.m;
+    if(r && r.m && r.m.id && r.until>Date.now()) return r.m;   // (old shared admin entries had no id)
     localStorage.removeItem(_QR_REMEMBER_KEY); }catch(e){}
   return null;
 }
@@ -3661,7 +3662,7 @@ function showQRMode(name) {
   qrFaceIdSetup();
   var _rm=_qrRemembered();
   if(_rm){
-    _qrMember = _rm.admin ? null : _rm;
+    _qrMember = _rm;
     try{ initFirebaseAuth(); }catch(e){}
     try{ var _u=firebase.auth().currentUser; if(_u) _u.getIdToken().then(function(t){ window._fbIdToken=t; }).catch(function(){}); }catch(e){}
     qrShowForm();
@@ -3755,15 +3756,13 @@ function qrCheckPin() {
   errEl.textContent='';
   var _pbReset=function(){ if(_pb){ _pb.disabled=false; _pb.textContent=_pb.dataset.t||'Enter'; _pb.style.opacity=''; } };
   document.getElementById('qr-pin-input').disabled = true;
-  fetch(BASE_URL + '?action=getMemberByPin&pin=' + encodeURIComponent(v) + '&unit=' + encodeURIComponent('BC-' + qUnit), {redirect:'follow',credentials:'omit'})
-    .then(function(r){ return r.json(); })
+  _eqPinLookup(qUnit, v)
     .then(function(d) {
       _pbReset();
       document.getElementById('qr-pin-input').disabled = false;
       if (d && d.sess) _eqSaveSess(d.sess);
-      if (d && d.isAdminPin && d.adminLevel > 0) { _qrMember = null; _qrRemember({admin:true}); qrShowForm(); }
-      else if (d && d.id) { try { localStorage.setItem('cobc_pin_unit', qUnit); } catch(e) {} _qrMember = d; _qrRemember({ id:d.id, unit:d.unit||d.id, name:d.name||((d.firstName||'')+' '+(d.lastName||'')).trim(), status:d.status||'' }); qrFirebaseSignIn(v, d.id); qrShowForm(); }
-      else { errEl.textContent = (d && d.locked) ? ('\u2715 ' + d.error) : '\u2715 Wrong unit number or PIN'; document.getElementById('qr-pin-input').value = ''; document.getElementById('qr-pin-input').focus(); setTimeout(function(){ errEl.textContent=''; }, 2000); }
+      if (d && d.id) { try { localStorage.setItem('cobc_pin_unit', qUnit); } catch(e) {} _qrMember = d; _qrRemember({ id:d.id, unit:d.unit||d.id, name:d.name||((d.firstName||'')+' '+(d.lastName||'')).trim(), status:d.status||'' }); qrFirebaseSignIn(v, d.id); qrShowForm(); if (d.tempPin) setTimeout(function(){ _eqMustPickPin(qUnit, v); }, 600); }
+      else { errEl.textContent = (d && (d.locked || d.off)) ? ('\u2715 ' + d.error) : '\u2715 Wrong unit number or PIN'; document.getElementById('qr-pin-input').value = ''; document.getElementById('qr-pin-input').focus(); setTimeout(function(){ errEl.textContent=''; }, 2000); }
     })
     .catch(function(){ _pbReset(); document.getElementById('qr-pin-input').disabled = false; errEl.textContent = '\u2715 Connection error'; document.getElementById('qr-pin-input').value = ''; setTimeout(function(){ errEl.textContent=''; }, 3000); });
 }
@@ -3891,16 +3890,14 @@ function qrDone() {
 // Damaged → "needs to be fixed, contact admin"; Missing → "contact admin";
 // still signed out (not by me) → "never signed back in". Sign-OUT blocked in those cases;
 // Check IN (returning it) always works. Members don't see the IN/OUT status label.
-// Who is scanning: the QR sign-in (_qrMember / admin PIN), else the main app sign-in.
+// Who is scanning: the QR sign-in (_qrMember), else the main app sign-in.
 function _qrScannerIsMember(){
-  try{ var r=JSON.parse(localStorage.getItem('cobc_qr_signin')||'null'); if (r && r.m && r.m.admin) return false; }catch(e){}
   if (typeof _qrMember!=='undefined' && _qrMember && _qrMember.status!=null) return !/admin|equipment team/i.test(String(_qrMember.status));
   if (loggedInMember) return _eqMemberView();
   return true;
 }
 // Admin scanning? (sticker status buttons are admin only — owner, Nov 23)
 function _qrScannerIsAdmin(){
-  try{ var r=JSON.parse(localStorage.getItem('cobc_qr_signin')||'null'); if (r && r.m && r.m.admin) return true; }catch(e){}
   if (typeof _qrMember!=='undefined' && _qrMember && _qrMember.status!=null) return /admin/i.test(String(_qrMember.status));
   try{ return isAdminUser(); }catch(e){ return false; }
 }
