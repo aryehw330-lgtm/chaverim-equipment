@@ -1279,7 +1279,7 @@ function isDispatchUser() { return memberHasStatus('Dispatch'); }
 function isEquipTeamUser(){ return userLevel >= 2 || memberHasStatus('Equipment Team'); }
 // Members (not admin / equipment team) see only what's available + their own items:
 // no statuses, nothing broken/missing, no names of who has what (Nov 2026).
-function _eqMemberView(){ try{ return !(isAdminUser()||isEquipTeamUser()); }catch(e){ return true; } }   // owner: admin (+ equipment team) only
+function _eqMemberView(){ try{ return !(isAdminUser()||isEquipTeamUser()||isDispatchUser()); }catch(e){ return true; } }   // owner: admin, equipment team + dispatchers (Dec 21 2026: dispatchers see everything and sign in/out for anyone, no editing)
 function _eqU(u){ return String(u||'').trim().toUpperCase().replace(/^BC-?/,'').replace(/^0+(?=\d)/,''); }
 // Admin can log for others everywhere; Dispatch only for inventory (pass true for car/COBC4 check)
 function canLogForOthers(isCarAction) {
@@ -2373,7 +2373,7 @@ function renderInventory() {
       +(_miss?'<div class="inv-meta" style="color:#c0392b;font-weight:700">'+(it.status==='OUT'?'Last signed out by ':'Not signed out — last checked in by ')+(it.member?fmtMemberBadge(it.member):'unknown')+(it.call?' · Call #'+esc(it.call):'')+(it.lastUpdated?' · '+fmtTime(it.lastUpdated):'')+'</div>':'')
       +(it.isCNC?'<div class="inv-cnc">📍 '+esc(it.cncNote||it.ccnc)+'</div>':'')
       +'<div class="inv-actions"><button class="btn-in" onclick="openCheckout('+it.row+')">✓ Check IN</button><button class="btn-out" onclick="openCheckout('+it.row+', &quot;OUT&quot;)">↓ Check OUT</button>'+histBtn+'</div>'
-      +((['Missing','Damaged','Need More'].indexOf(it.equipStatus)>=0)?'<div style="margin-top:6px"><button class="btn-reset" onclick="resetStatus('+it.row+')">↺ Mark as OK</button></div>':'')
+      +((['Missing','Damaged','Need More'].indexOf(it.equipStatus)>=0 && (isAdminUser()||isEquipTeamUser()))?'<div style="margin-top:6px"><button class="btn-reset" onclick="resetStatus('+it.row+')">↺ Mark as OK</button></div>':'')
       +'</div>';
   }).join('');
 }
@@ -4995,7 +4995,7 @@ function qrShowForm() {
 // Check IN (returning it) always works. Members don't see the IN/OUT status label.
 // Who is scanning: the QR sign-in (_qrMember), else the main app sign-in.
 function _qrScannerIsMember(){
-  if (typeof _qrMember!=='undefined' && _qrMember && _qrMember.status!=null) return !/admin|equipment team/i.test(String(_qrMember.status));
+  if (typeof _qrMember!=='undefined' && _qrMember && _qrMember.status!=null) return !/admin|equipment team|dispatch/i.test(String(_qrMember.status));
   if (loggedInMember) return _eqMemberView();
   return true;
 }
