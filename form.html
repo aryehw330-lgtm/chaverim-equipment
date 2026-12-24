@@ -1510,11 +1510,14 @@ function _populateVehicleSelects(){
 // Tap-to-pick call numbers under a Call Number box (filled by _autofillCallForMember).
 var _callPicksData={};
 function _eqTypeLabel(t){ t=String(t||''); if(t.indexOf('other:')===0) t=t.slice(6); t=t.replace(/_/g,' '); return t.charAt(0).toUpperCase()+t.slice(1); }
+// On exactly one call: that one is filled in and shown alone; the others wait behind "Different call? ▾" (owner, Dec 24 2026).
+var _callPicksOpenEq={};
+function _togglePicksEq(fieldId){ _callPicksOpenEq[fieldId]=!_callPicksOpenEq[fieldId]; _renderCallPicksEq(fieldId); }
 function _renderCallPicksEq(fieldId){
   var fld=document.getElementById(fieldId); if(!fld) return;
   var box=document.getElementById(fieldId+'-picks');
   if(!box){ box=document.createElement('div'); box.id=fieldId+'-picks'; fld.parentNode.insertBefore(box, fld.nextSibling);
-    fld.addEventListener('input', function(){ _renderCallPicksEq(fieldId); }); }
+    fld.addEventListener('input', function(){ fld.dataset.auto=''; _renderCallPicksEq(fieldId); }); }
   var d=_callPicksData[fieldId]||{live:[]}, now=Date.now();
   // Every open call + the ones finished in the last 12 hours, with the street. This member's own come first, in gold (owner, Dec 24 2026).
   var live=(d.live||[]).slice(0,8), done=(d.done||[]).filter(function(c){ return now-c.at<12*3600000 && !live.some(function(l){ return l.num===c.num; }); }).slice(0,4);
@@ -1526,7 +1529,10 @@ function _renderCallPicksEq(fieldId){
     return '<button type="button" onclick="_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':c.mine?'2px solid #d4a93a':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':c.mine?'#fdf6e0':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">'
       +(on?'✓ ':'')+'#'+e(c.num)+' · '+e(_eqTypeLabel(c.type))+(c.mine?' <span style="font-size:11px;font-weight:800;'+(on?'':'background:#d4a93a;color:#1a1300;')+'border-radius:6px;padding:1px 6px;margin-left:3px">Your call</span>':'')
       +(where?'<div style="font-size:11.5px;font-weight:500;opacity:.8;margin-top:1px">'+e(where)+'</div>':'')+'</button>'; };
-  box.innerHTML=(live.length?head('Open calls: tap one, or type any number')+live.map(btn).join(''):'')+(done.length?head('Just finished')+done.map(btn).join(''):'');
+  var going=(d.live||[]).filter(function(c){ return c.approved; }), solo=going.length===1?(live.concat(done).find(function(c){ return c.num===cur; })||going[0]):null, open=!solo||_callPicksOpenEq[fieldId];
+  var L=live.filter(function(c){ return c!==solo; }), F=done.filter(function(c){ return c!==solo; });
+  box.innerHTML=(solo?'<div style="height:8px"></div>'+btn(solo)+(L.length||F.length?'<button type="button" onclick="_togglePicksEq(\''+fieldId+'\')" style="background:none;border:none;padding:6px 2px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">Different call? '+(open?'▴':'▾')+'</button>':''):'')
+    +(open?(L.length?head('Open calls: tap one, or type any number')+L.map(btn).join(''):'')+(F.length?head('Just finished')+F.map(btn).join(''):''):'');
 }
 // Finished calls come from our server: staff get all recent ones, a member only the calls they were on.
 function _loadDoneCallsEq(u, fieldId){
@@ -1555,7 +1561,7 @@ function _eqTellMissingFound(names, member, by, call){
 }
 function _pickCallNumEq(fieldId, num){
   var f=document.getElementById(fieldId); if(!f) return;
-  f.value=num; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
+  f.value=num; f.dataset.auto=''; _callPicksOpenEq[fieldId]=false; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
   _renderCallPicksEq(fieldId);
 }
 function _autofillCallForMember(unitId, fieldId){
@@ -1600,7 +1606,7 @@ function _autofillCallForMember(unitId, fieldId){
       var approvedOnly=mine.filter(function(c){ return c.approved; });
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
-      if(fld && !fld.value && approvedOnly.length===1) fld.value=approvedOnly[0].num;
+      if(fld && (!fld.value || fld.dataset.auto==='1') && approvedOnly.length===1){ fld.value=approvedOnly[0].num; fld.dataset.auto=''; }   // the call they're on wins over the last scan's number
       var _was=_callPicksData[fieldId];
       _callPicksData[fieldId]={live:mine.concat(all.filter(function(c){ return !c.mine; })), u:u, done:(_was&&_was.u===u&&_was.done)||[]};
       _renderCallPicksEq(fieldId);
@@ -3811,7 +3817,7 @@ function qrShowForm() {
     if(!isCarItem(_qrName)){
       var _qf=document.getElementById('qr-call');
       var _lastCall=''; try{ _lastCall=sessionStorage.getItem('qr_last_call')||''; }catch(e){}
-      if(_qf && !_qf.value && _lastCall) _qf.value=_lastCall;
+      if(_qf && !_qf.value && _lastCall){ _qf.value=_lastCall; _qf.dataset.auto='1'; }
       if(_qf){
         // Fills the call # (only if blank) and shows the tap-to-pick call buttons.
         _autofillCallForMember(_qrMember.id, 'qr-call');
