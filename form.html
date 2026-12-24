@@ -1508,34 +1508,50 @@ function _populateVehicleSelects(){
 // uses for car-access sync) and pre-fill the call # for the given unit — but ONLY if
 // that unit is on exactly ONE open/active call. Blank for zero or 2+ (never guess wrong).
 // Tap-to-pick call numbers under a Call Number box (filled by _autofillCallForMember).
-// Shows the member's live calls (approved or waiting); if none, every open call.
 var _callPicksData={};
-// Short address for the call buttons: house number + the start of the street name, so two
-// calls on the same street can be told apart without showing a full address:
-// "1006 Haddon Place, Teaneck, NJ" -> "1006 Hadd…". No house number -> first 10 letters.
-function _eqStreetOnly(a){
-  var first=String(a||'').split(',')[0].trim(); if(!first) return '';
-  var m=first.match(/^#?(\d+[a-z]?(?:-\d+[a-z]?)?)\s+(.+)$/i);
-  if(m){ var st=m[2].trim(); return m[1]+' '+(st.length>4?st.slice(0,4)+'\u2026':st); }
-  return first.length>10?first.slice(0,10).trim()+'\u2026':first;
-}
 function _eqTypeLabel(t){ t=String(t||''); if(t.indexOf('other:')===0) t=t.slice(6); t=t.replace(/_/g,' '); return t.charAt(0).toUpperCase()+t.slice(1); }
 function _renderCallPicksEq(fieldId){
   var fld=document.getElementById(fieldId); if(!fld) return;
   var box=document.getElementById(fieldId+'-picks');
   if(!box){ box=document.createElement('div'); box.id=fieldId+'-picks'; fld.parentNode.insertBefore(box, fld.nextSibling);
     fld.addEventListener('input', function(){ _renderCallPicksEq(fieldId); }); }
-  var d=_callPicksData[fieldId]||{mine:[],all:[]};
-  var list=(d.mine.length?d.mine:d.all).slice(0,6);
-  if(!list.length){ box.innerHTML=''; return; }
+  var d=_callPicksData[fieldId]||{live:[]}, now=Date.now();
+  // Every open call + the ones finished in the last 12 hours, with the street. This member's own come first, in gold (owner, Dec 24 2026).
+  var live=(d.live||[]).slice(0,8), done=(d.done||[]).filter(function(c){ return now-c.at<12*3600000 && !live.some(function(l){ return l.num===c.num; }); }).slice(0,4);
+  if(!live.length&&!done.length){ box.innerHTML=''; return; }
   var cur=String(fld.value||'').trim();
   var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
-  box.innerHTML='<div style="font-size:11px;font-weight:700;color:#666;margin:6px 0 4px">'+(d.mine.length?(d.mine.length>1?'You’re on '+d.mine.length+' calls — tap the right one:':'Your call:'):'Open calls — tap one:')+'</div>'
-    +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+list.map(function(c){
-      var on=cur===c.num;
-      return '<button type="button" onclick="_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')" style="border:1.5px solid '+(on?'#1a3a5c':'#ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">'
-        +(on?'✓ ':'')+'#'+e(c.num)+' · '+e(_eqTypeLabel(c.type))+(c.street?' · '+e(c.street):'')+(c.town?(c.street?', ':' · ')+e(c.town):'')+'</button>';
-    }).join('')+'</div>';
+  var head=function(t){ return '<div style="font-size:11px;font-weight:700;color:#666;margin:8px 0 4px">'+t+'</div>'; };
+  var btn=function(c){ var on=cur===c.num, where=[c.street,c.town].filter(Boolean).join(', ');
+    return '<button type="button" onclick="_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':c.mine?'2px solid #d4a93a':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':c.mine?'#fdf6e0':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">'
+      +(on?'✓ ':'')+'#'+e(c.num)+' · '+e(_eqTypeLabel(c.type))+(c.mine?' <span style="font-size:11px;font-weight:800;'+(on?'':'background:#d4a93a;color:#1a1300;')+'border-radius:6px;padding:1px 6px;margin-left:3px">Your call</span>':'')
+      +(where?'<div style="font-size:11.5px;font-weight:500;opacity:.8;margin-top:1px">'+e(where)+'</div>':'')+'</button>'; };
+  box.innerHTML=(live.length?head('Open calls: tap one, or type any number')+live.map(btn).join(''):'')+(done.length?head('Just finished')+done.map(btn).join(''):'');
+}
+// Finished calls come from our server: staff get all recent ones, a member only the calls they were on.
+function _loadDoneCallsEq(u, fieldId){
+  _getAuthToken().then(function(t){ if(!t) return null;
+    return fetch('https://us-east1-cobc-dispatch.cloudfunctions.net/recentCalls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({authToken:t,unit:u})}).then(function(r){ return r.json(); });
+  }).then(function(j){ if(!j||!j.ok) return; var d=_callPicksData[fieldId]; if(d&&d.u!==u) return; if(!d) d=_callPicksData[fieldId]={live:[],u:u,wait:true}; d.done=j.calls||[]; _renderCallPicksEq(fieldId); }).catch(function(){});
+}
+// Taking out something marked Missing: ask first, and tell the admins it was found. It stays Missing until it's marked OK.
+var _eqMissOk='';
+function _eqAskMissing(names, who, again){
+  var old=document.getElementById('miss-ask'); if(old) old.remove();
+  var many=names.length>1, o=document.createElement('div'), t=function(x){ var d=document.createElement('div'); d.textContent=x; return d.innerHTML; }; o.id='miss-ask';
+  o.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px;';
+  o.innerHTML='<div style="background:#fff;color:#1a1a1a;border-radius:16px;width:100%;max-width:340px;padding:18px 16px"><div style="font-size:17px;font-weight:800;margin-bottom:6px">⚠️ '+t(names.join(', '))+(many?' are':' is')+' marked Missing</div>'
+    +'<div style="font-size:15px;margin-bottom:14px">'+(who?'Does BC-'+t(who)+' have ':'Do you have ')+(many?'them':'it')+(who?'?':' with you?')+'</div>'
+    +'<button id="miss-yes" style="width:100%;padding:13px;border:none;border-radius:11px;background:#16a34a;color:#fff;font-size:15px;font-weight:800;margin-bottom:9px">'+(who?'Yes, '+(many?'they were':'it was')+' found':'Yes, I found '+(many?'them':'it'))+'</button>'
+    +'<button id="miss-no" style="width:100%;padding:13px;border:none;border-radius:11px;background:#e5e7eb;color:#1a1a1a;font-size:15px;font-weight:700">No, wrong item</button></div>';
+  document.body.appendChild(o);
+  document.getElementById('miss-yes').onclick=function(){ o.remove(); _eqMissOk=names.join('|'); try{ again(); } finally { _eqMissOk=''; } };
+  document.getElementById('miss-no').onclick=function(){ o.remove(); alert('Nothing was signed out.'); };
+}
+function _eqTellMissingFound(names, member, by, call){
+  _getAuthToken().then(function(t){ if(!t) return;
+    return fetch('https://us-east1-cobc-dispatch.cloudfunctions.net/backupPush',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({authToken:t,target:'topic',topic:'admin',title:'Missing item found: '+names.join(', '),body:'BC-'+member+' has it'+(call&&call!=='SHIFT'?' · Call #'+call:'')+(by?' · Signed out by BC-'+by:'')+' · Tap to check it and mark it OK',url:'/cobc-dispatch/?page=equipment'})});
+  }).catch(function(){});
 }
 function _pickCallNumEq(fieldId, num){
   var f=document.getElementById(fieldId); if(!f) return;
@@ -1549,6 +1565,7 @@ function _autofillCallForMember(unitId, fieldId){
     if(!u) return;
     var field = document.getElementById(fieldId);
     if(!field || field.value==='SHIFT') return; // COBC4 shift — no call #
+    _loadDoneCallsEq(u, fieldId);
     var apiKey='AIzaSyBYAz3ohsJGX_zo-Yq3faZ2m0uv4tfuSl8';
     // Only open/active calls (a handful) — not a page of the whole calls collection,
     // which came back oldest-first and missed today's calls once there were 300+.
@@ -1575,8 +1592,8 @@ function _autofillCallForMember(unitId, fieldId){
         }); };
         var approved=_has(f.responders), pending=_has(f.pendingResponders);
         var created=Date.parse((f.createdAt&&(f.createdAt.timestampValue||f.createdAt.stringValue))||'')||Number(f.createdAt&&(f.createdAt.integerValue||f.createdAt.doubleValue))||0;
-        var c={num:String(cn), type:(f.type&&f.type.stringValue)||'', town:(f.town&&f.town.stringValue)||'', street:_eqStreetOnly((f.address&&f.address.stringValue)||''), at:created, approved:approved};
-        all.push(c); if(approved||pending) mine.push(c);
+        var c={num:String(cn), type:(f.type&&f.type.stringValue)||'', town:(f.town&&f.town.stringValue)||'', street:String((f.address&&f.address.stringValue)||'').split(',')[0].trim(), at:created, approved:approved, mine:approved||pending};
+        all.push(c); if(c.mine) mine.push(c);
       });
       var byNew=function(a,b){ return (b.at||0)-(a.at||0); };
       mine.sort(byNew); all.sort(byNew);
@@ -1584,7 +1601,8 @@ function _autofillCallForMember(unitId, fieldId){
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
       if(fld && !fld.value && approvedOnly.length===1) fld.value=approvedOnly[0].num;
-      _callPicksData[fieldId]={mine:mine, all:all};
+      var _was=_callPicksData[fieldId];
+      _callPicksData[fieldId]={live:mine.concat(all.filter(function(c){ return !c.mine; })), u:u, done:(_was&&_was.u===u&&_was.done)||[]};
       _renderCallPicksEq(fieldId);
     }).catch(function(){});
   }catch(e){}
@@ -1799,6 +1817,9 @@ var blocked = [];
     alert('Cannot check ' + action + ': ' + blocked.join(', ') + '. Contact BC-38 if you need help.');
     return;
   }
+  var _miss = action==='OUT' ? modalItems.filter(function(x){ return x.equipStatus==='Missing'; }).map(function(x){ return x.name; }) : [];
+  if (_miss.length && _eqMissOk!==_miss.join('|')) { _eqAskMissing(_miss, loggedBy?member:'', function(){ submitCheckout('OUT'); }); return; }
+  if (_miss.length) _eqTellMissingFound(_miss, member, loggedBy, call);
   var itemsCopy = modalItems.slice();
   closeModal();
   // Instant: show it done now. The sheet save runs in the background — it retries, and if it
@@ -3795,8 +3816,8 @@ function qrShowForm() {
         // Fills the call # (only if blank) and shows the tap-to-pick call buttons.
         _autofillCallForMember(_qrMember.id, 'qr-call');
         // Retry after auth token settles — the first read often fires before Firebase auth is ready.
-        setTimeout(function(){ if(!_callPicksData['qr-call']) _autofillCallForMember(_qrMember.id, 'qr-call'); }, 1500);
-        setTimeout(function(){ if(!_callPicksData['qr-call']) _autofillCallForMember(_qrMember.id, 'qr-call'); }, 3500);
+        setTimeout(function(){ if(!_callPicksData['qr-call']||_callPicksData['qr-call'].wait) _autofillCallForMember(_qrMember.id, 'qr-call'); }, 1500);
+        setTimeout(function(){ if(!_callPicksData['qr-call']||_callPicksData['qr-call'].wait) _autofillCallForMember(_qrMember.id, 'qr-call'); }, 3500);
       }
     }
   }
@@ -4225,6 +4246,9 @@ function qrSubmit(action) {
   }
   // Ignore repeat taps (a slow-looking button used to get tapped several times = duplicate check-outs + notifications).
   if (window._qrSubmitBusy && Date.now()-window._qrSubmitBusy < 8000) return;
+  var _miss = action==='OUT' ? allToCheck.filter(function(n){ var x=_qrAllItems.find(function(i){ return i.name===n; }); return x && x.equipStatus==='Missing'; }) : [];
+  if (_miss.length && _eqMissOk!==_miss.join('|')) { _eqAskMissing(_miss, '', function(){ qrSubmit('OUT'); }); return; }
+  if (_miss.length) _eqTellMissingFound(_miss, member, '', call);
   window._qrSubmitBusy = Date.now();
   var allNames = qrSelectedNames();
   try{ if(call) sessionStorage.setItem('qr_last_call', call); }catch(e){}
