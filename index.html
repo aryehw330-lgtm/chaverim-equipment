@@ -471,8 +471,8 @@ body.dark .btn-ghost{background:var(--surface2);color:var(--text);border-color:v
       <input id="modal-member" type="text" inputmode="numeric" placeholder="e.g. 38"/>
     </div>
     <div class="input-group" id="modal-call-group">
-      <label class="field-label">Call Number</label>
-      <input id="modal-call" type="text" inputmode="numeric" placeholder="Dispatched call #"/>
+      <label class="field-label" id="modal-call-lbl">Call Number <span style="font-weight:500;text-transform:none;letter-spacing:0">(type it, or tap a call)</span></label>
+      <input id="modal-call" type="text" inputmode="numeric" placeholder="Dispatched call #" oninput="_modalTyped=!!this.value.trim()"/>
     </div>
     <div class="input-group" id="modal-ccnc-group">
       <label class="field-label">Status</label>
@@ -2238,7 +2238,7 @@ function _eqApplyLocal(itemsCopy, action, member, call, ccSel, cncNote, loggedBy
   itemsCopy.forEach(function(item){
     var data={success:true};
         var idx=items.findIndex(function(i){return i.row===item.row;});
-        if(idx>=0){items[idx].status=action;items[idx].member=loggedBy?member+' (by BC-'+loggedBy+')':member;if(call||action!=='IN')items[idx].call=call;items[idx].isCNC=ccSel==='CNC';items[idx].cncNote=cncNote;items[idx].lastUpdated=new Date().toLocaleString();}
+        if(idx>=0){items[idx].status=action;items[idx].member=loggedBy?member+' (by BC-'+loggedBy+')':member;if(call)items[idx].call=call;items[idx].isCNC=ccSel==='CNC';items[idx].cncNote=cncNote;items[idx].lastUpdated=new Date().toLocaleString();}
     _eqSaving[item.row]=true; delete _eqFailed[item.row];
   });
 }
@@ -2422,19 +2422,47 @@ function renderModalItemList() {
   updateCCLabel();
   _modalSyncBack();
 }
+// "Where is it?" in plain words. On a call CC means Condition Corrected, on equipment it meant Correct location, so the letters
+// are not shown on equipment any more; the sheet still gets the same codes from the hidden list (owner, Dec 27 2026).
+var _whereOpen={};
+function _whereRender(selId, back, home, only){
+  var sel=document.getElementById(selId); if(!sel) return; var box=document.getElementById(selId+'-where');
+  if(!box){ box=document.createElement('div'); box.id=selId+'-where'; box.style.marginBottom='12px'; sel.parentNode.insertBefore(box, sel.nextSibling); sel.style.display='none';
+    var l=sel.parentNode.querySelector('label'); if(l) l.textContent='Where is it?'; }
+  var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
+  var o=back?[['CC','Back home'+(home?': '+e(home):''),'In its regular place'],['MOVE','Going to another call','Pick the new call above'],['TRUCK','In a vehicle','Not put back yet'],['CNC','Somewhere else','You will write where']]
+            :[['CC','At the call','Going there now, or already there'],['TRUCK','In a vehicle','Staying in a car or truck'],['CNC','Somewhere else','You will write where']];
+  if(only) o=o.slice(0,1);
+  var cur=sel.value, btn=function(x){ var on=x[0]===cur; return '<button type="button" data-where="'+x[0]+'" onclick="_wherePick(\''+selId+'\',\''+x[0]+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+x[1]+'<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:1px">'+x[2]+'</div></button>'; };
+  var picked=o.filter(function(x){ return x[0]===cur; })[0], open=!picked||_whereOpen[selId];
+  box.innerHTML=(picked?btn(picked):'')+(picked&&o.length>1?'<button type="button" data-where="more" onclick="_whereOpen[\''+selId+'\']=!_whereOpen[\''+selId+'\'];_whereRender(\''+selId+'\','+!!back+',\''+e(home)+'\','+!!only+')" style="background:none;border:none;padding:6px 2px;min-height:36px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">'+(cur!=='CC'?'Change':back?'Not there?':'Somewhere else?')+' '+(open?'▴':'▾')+'</button>':'')
+    +(open?o.filter(function(x){ return x!==picked; }).map(btn).join(''):'');
+}
+function _wherePick(selId, v){ var s=document.getElementById(selId); if(!s) return; s.value=v; _whereOpen[selId]=false; if(s.onchange) s.onchange(); }
+// Other things this person still has out: one tap adds them to the same check-in.
+function _alsoOutHTML(list, fn){
+  if(!list.length) return ''; var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
+  return '<div style="font-size:12px;font-weight:700;color:#555;margin:6px 0 5px">You also have these out. Tap to add:</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">'+list.slice(0,6).map(function(it){ return '<button type="button" data-also="'+e(it.name)+'" onclick="'+fn+'('+Number(it.row)+')" style="min-height:40px;border:1.5px solid #d4a93a;background:#fdf6e0;color:#1a1300;border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">+ '+e(it.name)+'</button>'; }).join('')+'</div>';
+}
 // Check IN was tapped and everything in the list is out: status starts on Home Location, and each item keeps the call it went out on.
-var _modalDir='', _modalBackKey='';
+var _modalDir='', _modalBackKey='', _modalTyped=false;
 function _modalAllOut(){ return modalItems.length>0 && modalItems.every(function(i){ return i.status==='OUT' && !isCarItem(i.name); }); }
-function _modalBack(){ return _modalDir==='IN' && _modalAllOut() && ['CNC','TRUCK','MOVE'].indexOf(document.getElementById('modal-ccnc').value)<0; }
+function _modalBack(){ return _modalDir==='IN' && _modalAllOut() && document.getElementById('modal-ccnc').value!=='MOVE'; }
 function _modalSyncBack(){
   var sel=document.getElementById('modal-ccnc'), call=document.getElementById('modal-call'), t=document.querySelector('#checkout-modal .modal-title');
-  if (_modalDir==='IN' && _modalAllOut() && !sel.value) { sel.value='CC'; toggleCNCNote(); return; }   // toggleCNCNote comes back here
+  var allIn=modalItems.length>0 && modalItems.every(function(i){ return i.status!=='OUT' && !isCarItem(i.name); });
+  if (((_modalDir==='IN' && _modalAllOut())||allIn) && !sel.value) { sel.value='CC'; toggleCNCNote(); return; }   // toggleCNCNote comes back here
   // A member returning someone else's item can only return it.
   var me=_eqU(loggedInMember&&loggedInMember.id), only=_eqMemberView() && modalItems.some(function(i){ return i.status==='OUT' && !isCarItem(i.name) && _eqU(i.member)!==me; });
   Array.prototype.forEach.call(sel.options,function(o){ if(['CNC','TRUCK','MOVE'].indexOf(o.value)>=0) o.disabled=only; });
+  var homes=modalItems.map(function(i){ return i.homeLocation; }).filter(function(h,i,a){ return a.indexOf(h)===i; }), forced=['CNC','TRUCK','MOVE'].indexOf(sel.value)>=0, bi=document.getElementById('modal-btn-in'), bo=document.getElementById('modal-btn-out'), n=modalItems.length>1?' all '+modalItems.length:'';
+  _whereRender('modal-ccnc', _modalAllOut(), homes.length===1?homes[0]:'', only);
+  if(allIn&&bi) bi.style.display='none'; bi.textContent='✓ Check IN'+n; bo.textContent=_modalAllOut()&&forced?'Save':'↓ Check OUT'+n;
   var back=_modalBack(); if(t) t.textContent = back?'Check In':'Check In / Out'; var sub=document.querySelector('#checkout-modal .modal-sub'); if(sub) sub.style.display=back?'none':'';
   var key=back?'b'+modalItems.map(function(i){return i.row;}).join():'go'; if(key===_modalBackKey) return;
   var was=_modalBackKey; _modalBackKey=key;
+  var lb=document.querySelector('#modal-call-lbl span'); if(lb) lb.textContent=back?'(filled in, you can change it)':'(type it, or tap a call)';
+  if(_modalTyped && call.value.trim()){ if(back){ _callPicksData['modal-call']=null; _renderCallPicksEq('modal-call'); } return; }   // a number they typed is never replaced
   if (back) {
     var own=modalItems.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
     call.value = own.length===1?own[0]:''; call.placeholder = own.length>1?'Each item keeps its own call #':'Dispatched call #';
@@ -2552,7 +2580,7 @@ function _renderCallPicksEq(fieldId){
 }
 function _pickCallNumEq(fieldId, num){
   var f=document.getElementById(fieldId); if(!f) return;
-  f.value=num; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
+  f.value=num; if(fieldId==='modal-call') _modalTyped=true; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
   _renderCallPicksEq(fieldId);
 }
 function _autofillCallForMember(unitId, fieldId){
@@ -2596,7 +2624,8 @@ function _autofillCallForMember(unitId, fieldId){
       var approvedOnly=mine.filter(function(c){ return c.approved; });
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
-      if(fld && !fld.value && approvedOnly.length===1) fld.value=approvedOnly[0].num;
+      var _mv=(document.getElementById('modal-ccnc')||{}).value==='MOVE' && fieldId==='modal-call' && modalItems.some(function(i){ return approvedOnly[0] && String(i.call||'').trim()===approvedOnly[0].num; });   // moving: not the call it is already on
+      if(fld && !fld.value && approvedOnly.length===1 && !_mv) fld.value=approvedOnly[0].num;
       _callPicksData[fieldId]={mine:mine, all:all};
       _renderCallPicksEq(fieldId);
     }).catch(function(){});
@@ -2651,7 +2680,7 @@ function openCheckout(row, action) {
     return;
   }
   if (!document.getElementById('checkout-modal').classList.contains('open')) {
-    modalItems = []; _modalDir = action==='OUT'?'OUT':'IN'; _modalBackKey='';
+    modalItems = []; _modalDir = action==='OUT'?'OUT':'IN'; _modalBackKey=''; _modalTyped=false; _whereOpen={};
     document.getElementById('modal-member').value='';
     document.getElementById('modal-call').value='';
     document.getElementById('modal-ccnc').value='';
@@ -2736,7 +2765,7 @@ function updateModalLogForNote() {
     note.style.display = 'none';
   }
   var _cf=document.getElementById('modal-call');
-  if(_cf && _cf.value!=='SHIFT' && !_modalBack()){ _cf.value=''; try{ _autofillCallForMember(sel.value || (loggedInMember?loggedInMember.id:''), 'modal-call'); }catch(e){} }
+  if(_cf && _cf.value!=='SHIFT' && !_modalBack() && !_modalTyped){ _cf.value=''; try{ _autofillCallForMember(sel.value || (loggedInMember?loggedInMember.id:''), 'modal-call'); }catch(e){} }
 }
 function toggleCNCNote() {
   var v = document.getElementById('modal-ccnc').value;
@@ -2829,9 +2858,9 @@ function submitCheckout(action) {
   var loggedBy  = null;
   if (logForVal && loggedInMember) { member = logForVal; loggedBy = loggedInMember.id; }
   if(!member) { alert('Please enter your BC member number.'); return; }
-  var ownCall={}; if(action==='IN') modalItems.forEach(function(i){ ownCall[i.row]=String(i.call||'').trim(); });   // no number typed: each one keeps its own
-  if(!call   && !hasCobc4 && action!=='IN') { alert('Please enter the call number.'); return; }
-  if(!ccSel  && !hasCobc4) { alert('Please select CC or CNC.'); return; }
+  var ownCall={}; if(_modalBack()) modalItems.forEach(function(i){ ownCall[i.row]=String(i.call||'').trim(); });   // no number typed: each one keeps its own
+  if(!call   && !hasCobc4 && !_modalBack()) { alert('Please enter the call number.'); return; }
+  if(!ccSel  && !hasCobc4) { alert('Please pick where it is.'); return; }
   if(ccSel==='CNC'&&action!=='IN'&&!cncNote&&!hasCobc4) { alert('Please describe where the item is.'); return; }
   // COBC 4 defaults — shift vehicle, no dispatched call
   if(hasCobc4) { if(!call) call='SHIFT'; if(!ccSel) ccSel='CC'; }

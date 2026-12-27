@@ -1517,10 +1517,12 @@ function _renderCallPicksEq(fieldId){
   var fld=document.getElementById(fieldId); if(!fld) return;
   var box=document.getElementById(fieldId+'-picks');
   if(!box){ box=document.createElement('div'); box.id=fieldId+'-picks'; fld.parentNode.insertBefore(box, fld.nextSibling);
-    fld.addEventListener('input', function(){ fld.dataset.auto=''; _renderCallPicksEq(fieldId); }); }
+    fld.addEventListener('input', function(){ fld.dataset.auto=''; fld.dataset.typed=fld.value.trim()?'1':''; _renderCallPicksEq(fieldId); }); }
+  if(fieldId==='qr-call' && _qrBack()){ box.innerHTML=''; return; }   // bringing it back: it keeps its own call
   var d=_callPicksData[fieldId]||{live:[]}, now=Date.now();
   // Every open call + the ones finished in the last 12 hours, with the street. This member's own come first, in gold (owner, Dec 24 2026).
   var live=(d.live||[]).slice(0,8), done=(d.done||[]).filter(function(c){ return now-c.at<12*3600000 && !live.some(function(l){ return l.num===c.num; }); }).slice(0,4);
+  var skip=fieldId==='qr-call'?_qrMoveFrom():[]; if(skip.length){ live=live.filter(function(c){ return skip.indexOf(c.num)<0; }); done=done.filter(function(c){ return skip.indexOf(c.num)<0; }); }   // moving: not the call it is already on
   if(!live.length&&!done.length){ box.innerHTML=''; return; }
   var cur=String(fld.value||'').trim();
   var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
@@ -1529,10 +1531,14 @@ function _renderCallPicksEq(fieldId){
     return '<button type="button" onclick="_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':c.mine?'2px solid #d4a93a':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':c.mine?'#fdf6e0':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">'
       +(on?'✓ ':'')+'#'+e(c.num)+' · '+e(_eqTypeLabel(c.type))+(c.mine?' <span style="font-size:11px;font-weight:800;'+(on?'':'background:#d4a93a;color:#1a1300;')+'border-radius:6px;padding:1px 6px;margin-left:3px">Your call</span>':'')
       +(where?'<div style="font-size:11.5px;font-weight:500;opacity:.8;margin-top:1px">'+e(where)+'</div>':'')+'</button>'; };
-  var going=(d.live||[]).filter(function(c){ return c.approved; }), solo=going.length===1?(live.concat(done).find(function(c){ return c.num===cur; })||going[0]):null, open=!solo||_callPicksOpenEq[fieldId];
+  var going=live.filter(function(c){ return c.approved; }), solo=going.length===1?(live.concat(done).find(function(c){ return c.num===cur; })||going[0]):null, open=!solo||_callPicksOpenEq[fieldId];
   var L=live.filter(function(c){ return c!==solo; }), F=done.filter(function(c){ return c!==solo; });
+  // Three calls to start with; the rest wait behind "More calls" (owner, Dec 27 2026). The picked one always shows.
+  var all3=L.concat(F).sort(function(a,b){ return (b.mine?1:0)-(a.mine?1:0); }), many=!solo&&all3.length>3, hid=0;
+  if(many&&!_callPicksOpenEq[fieldId]){ var keep=all3.slice(0,3), pk=all3.find(function(c){ return c.num===cur; }); if(pk&&keep.indexOf(pk)<0) keep[2]=pk; hid=all3.length-3; L=L.filter(function(c){ return keep.indexOf(c)>=0; }); F=F.filter(function(c){ return keep.indexOf(c)>=0; }); }
   box.innerHTML=(solo?'<div style="height:8px"></div>'+btn(solo)+(L.length||F.length?'<button type="button" onclick="_togglePicksEq(\''+fieldId+'\')" style="background:none;border:none;padding:6px 2px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">Different call? '+(open?'▴':'▾')+'</button>':''):'')
-    +(open?(L.length?head('Open calls: tap one, or type any number')+L.map(btn).join(''):'')+(F.length?head('Just finished')+F.map(btn).join(''):''):'');
+    +(open?(L.length?head('Open calls: tap one, or type any number')+L.map(btn).join(''):'')+(F.length?head('Just finished')+F.map(btn).join(''):''):'')
+    +(!solo&&many?'<button type="button" onclick="_togglePicksEq(\''+fieldId+'\')" style="background:none;border:none;padding:6px 2px;min-height:36px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">'+(_callPicksOpenEq[fieldId]?'Fewer calls ▴':'More calls ('+hid+') ▾')+'</button>':'');
 }
 // Finished calls come from our server: staff get all recent ones, a member only the calls they were on.
 function _loadDoneCallsEq(u, fieldId){
@@ -1561,7 +1567,7 @@ function _eqTellMissingFound(names, member, by, call){
 }
 function _pickCallNumEq(fieldId, num){
   var f=document.getElementById(fieldId); if(!f) return;
-  f.value=num; f.dataset.auto=''; _callPicksOpenEq[fieldId]=false; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
+  f.value=num; f.dataset.auto=''; f.dataset.typed='1'; _callPicksOpenEq[fieldId]=false; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
   _renderCallPicksEq(fieldId);
 }
 function _autofillCallForMember(unitId, fieldId){
@@ -1606,7 +1612,7 @@ function _autofillCallForMember(unitId, fieldId){
       var approvedOnly=mine.filter(function(c){ return c.approved; });
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
-      if(fld && (!fld.value || fld.dataset.auto==='1') && approvedOnly.length===1){ fld.value=approvedOnly[0].num; fld.dataset.auto=''; }   // the call they're on wins over the last scan's number
+      if(fld && !(fieldId==='qr-call'&&_qrBack()) && (!fld.value || fld.dataset.auto==='1') && approvedOnly.length===1 && !(fieldId==='qr-call'&&_qrMoveFrom().indexOf(approvedOnly[0].num)>=0)){ fld.value=approvedOnly[0].num; fld.dataset.auto=''; }   // the call they're on wins over the last scan's number
       var _was=_callPicksData[fieldId];
       _callPicksData[fieldId]={live:mine.concat(all.filter(function(c){ return !c.mine; })), u:u, done:(_was&&_was.u===u&&_was.done)||[]};
       _renderCallPicksEq(fieldId);
@@ -3644,7 +3650,7 @@ function toggleAlertRecipient(memberId, enabled) {
           style="width:100%;border:1.5px solid #ddd;border-radius:9px;padding:14px 12px;font-size:16px;outline:none;margin-bottom:13px"/>
       </div>
       <div id="qr-call-group">
-        <label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:5px">Call Number</label>
+        <label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:5px" id="qr-call-lbl">Call Number <span style="font-weight:500;text-transform:none;letter-spacing:0">(type it, or tap a call)</span></label>
         <input id="qr-call" type="text" inputmode="numeric" placeholder="Dispatched call #"
           style="width:100%;border:1.5px solid #ddd;border-radius:9px;padding:14px 12px;font-size:16px;outline:none;margin-bottom:13px"/>
       </div>
@@ -3917,7 +3923,7 @@ function qrShowForm() {
       _qrAllItems = d.items || [];
       qrUpdateMoveOpt();
       try{ if(!_fleetVehicles.length) loadFleetVehicles(); }catch(e){}
-      if (_qrGeneral) return;
+      if (_qrGeneral) { _qrSync(); return; }
       var it = _qrAllItems.find(function(i){ return i.name === _qrName; });
       if (it) {
         _qrCarItemData = _qrIsCobc4 ? it : null;
@@ -3949,7 +3955,7 @@ function qrShowForm() {
           btnIn.style.display = 'block'; btnOut.style.display = 'block';
           if (grid) grid.style.gridTemplateColumns = '1fr 1fr';
         }
-        try{ _qrMemberGate(it); }catch(e){}
+        _qrSync(); try{ _qrMemberGate(it); }catch(e){}
       }
     }).catch(function(){});
   // For COBC 4, also fetch car schedule for access control
@@ -3965,7 +3971,7 @@ function qrDone() {
   window._qrSubmitBusy = 0;
   // General mode: reset the form in place so the member can check more items without re-PIN.
   if (_qrGeneral && _qrMember) {
-    _qrExtraItems = [];
+    _qrExtraItems = []; document.getElementById('qr-call').dataset.typed='';
     document.getElementById('qr-confirm').style.display = 'none';
     document.getElementById('qr-form-wrap').style.display = 'block';
     // Keep the call # — assume they're still working the same call they just signed for.
@@ -4019,6 +4025,7 @@ function _qrMemberGate(it){
   var bOut = document.getElementById('qr-btn-out'), bIn = document.getElementById('qr-btn-in');
   if (bOut) bOut.style.display = 'none';
   if (bIn && it.status === 'OUT') bIn.style.display = 'block';
+  if (it.equipStatus !== 'Damaged' && it.equipStatus !== 'Missing') return;   // returning it: the page already shows only Check IN
   setTimeout(function(){ alert(why); }, 300);
 }
 function _qrMemberOutBlock(){
@@ -4084,7 +4091,7 @@ function qrToggleCNC() {
     btnIn.style.display  = outOnly ? 'none' : 'block';
     btnOut.style.display = 'block';
     if (grid) grid.style.gridTemplateColumns = outOnly ? '1fr' : '1fr 1fr';
-    return;
+    _qrSync(); return;
   }
   var it = (_qrAllItems || []).find(function(i){ return i.name === _qrName; });
   var forceOut = (ccnc === 'CNC' || ccnc === 'MOVE' || ccnc === 'TRUCK');
@@ -4100,7 +4107,65 @@ function qrToggleCNC() {
     btnIn.style.display = 'none'; btnOut.style.display = 'block';
     if (grid) grid.style.gridTemplateColumns = '1fr';
   }
+  _qrSync();
 }
+
+// "Where is it?" in plain words. On a call CC means Condition Corrected, on equipment it meant Correct location, so the letters
+// are not shown on equipment any more; the sheet still gets the same codes from the hidden list (owner, Dec 27 2026).
+var _whereOpen={};
+function _whereRender(selId, back, home, only){
+  var sel=document.getElementById(selId); if(!sel) return; var box=document.getElementById(selId+'-where');
+  if(!box){ box=document.createElement('div'); box.id=selId+'-where'; box.style.marginBottom='12px'; sel.parentNode.insertBefore(box, sel.nextSibling); sel.style.display='none';
+    var l=sel.parentNode.querySelector('label'); if(l) l.textContent='Where is it?'; }
+  var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
+  var o=back?[['CC','Back home'+(home?': '+e(home):''),'In its regular place'],['MOVE','Going to another call','Pick the new call above'],['TRUCK','In a vehicle','Not put back yet'],['CNC','Somewhere else','You will write where']]
+            :[['CC','At the call','Going there now, or already there'],['TRUCK','In a vehicle','Staying in a car or truck'],['CNC','Somewhere else','You will write where']];
+  if(only) o=o.slice(0,1);
+  var cur=sel.value, btn=function(x){ var on=x[0]===cur; return '<button type="button" data-where="'+x[0]+'" onclick="_wherePick(\''+selId+'\',\''+x[0]+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+x[1]+'<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:1px">'+x[2]+'</div></button>'; };
+  var picked=o.filter(function(x){ return x[0]===cur; })[0], open=!picked||_whereOpen[selId];
+  box.innerHTML=(picked?btn(picked):'')+(picked&&o.length>1?'<button type="button" data-where="more" onclick="_whereOpen[\''+selId+'\']=!_whereOpen[\''+selId+'\'];_whereRender(\''+selId+'\','+!!back+',\''+e(home)+'\','+!!only+')" style="background:none;border:none;padding:6px 2px;min-height:36px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">'+(cur!=='CC'?'Change':back?'Not there?':'Somewhere else?')+' '+(open?'▴':'▾')+'</button>':'')
+    +(open?o.filter(function(x){ return x!==picked; }).map(btn).join(''):'');
+}
+function _wherePick(selId, v){ var s=document.getElementById(selId); if(!s) return; s.value=v; _whereOpen[selId]=false; if(s.onchange) s.onchange(); }
+// Other things this person still has out: one tap adds them to the same check-in.
+function _alsoOutHTML(list, fn){
+  if(!list.length) return ''; var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
+  return '<div style="font-size:12px;font-weight:700;color:#555;margin:6px 0 5px">You also have these out. Tap to add:</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">'+list.slice(0,6).map(function(it){ return '<button type="button" data-also="'+e(it.name)+'" onclick="'+fn+'('+Number(it.row)+')" style="min-height:40px;border:1.5px solid #d4a93a;background:#fdf6e0;color:#1a1300;border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">+ '+e(it.name)+'</button>'; }).join('')+'</div>';
+}
+// ── Bringing back or taking out? Decided by the items themselves (owner, Dec 27 2026) ──
+var _qrAutoCC=false, _qrCallKey='';
+function _qrSelItems(){ return qrSelectedNames().map(function(n){ return (_qrAllItems||[]).find(function(i){ return i.name===n; }); }).filter(Boolean); }
+function _qrDir(){ var a=_qrSelItems(); if(!a.length||a.some(function(i){ return isCarItem(i.name); })) return ''; return a.every(function(i){ return i.status==='OUT'; })?'back':a.every(function(i){ return i.status!=='OUT'; })?'go':''; }
+function _qrBack(){ var s=document.getElementById('qr-ccnc'); return _qrDir()==='back' && !!s && s.value!=='MOVE'; }
+function _qrMoveFrom(){ var s=document.getElementById('qr-ccnc'); return s&&s.value==='MOVE'?_qrSelItems().map(function(i){ return String(i.call||'').trim(); }):[]; }
+function _qrSync(){
+  var sel=document.getElementById('qr-ccnc'), call=document.getElementById('qr-call'); if(!sel||!call||_qrIsCobc4) return;
+  var dir=_qrDir(), its=_qrSelItems(), me=_qrMe();
+  if(dir && !sel.value){ sel.value='CC'; _qrAutoCC=true; } else if(!dir && _qrAutoCC){ if(sel.value==='CC') sel.value=''; _qrAutoCC=false; }
+  // A member returning someone else's item can only return it.
+  var only=dir==='back' && _qrScannerIsMember() && its.some(function(i){ return _eqU(i.member)!==me; }); if(only) sel.value='CC';
+  var homes=its.map(function(i){ return i.homeLocation; }).filter(function(h,i,a){ return a.indexOf(h)===i; });
+  _whereRender('qr-ccnc', dir==='back', homes.length===1?homes[0]:'', only);
+  var forced=['CNC','TRUCK','MOVE'].indexOf(sel.value)>=0, bIn=document.getElementById('qr-btn-in'), bOut=document.getElementById('qr-btn-out'), n=its.length>1?' all '+its.length:'';
+  if(dir||forced){ var showIn=dir==='back'&&!forced, blk=!showIn&&!!_qrMemberOutBlock();
+    bIn.style.display=showIn?'block':'none'; bOut.style.display=showIn||blk?'none':'block'; bIn.parentElement.style.gridTemplateColumns='1fr'; }
+  else if(_qrGeneral){ bIn.style.display='block'; bOut.style.display='block'; bIn.parentElement.style.gridTemplateColumns='1fr 1fr'; }
+  bIn.textContent='✓ Check IN'+n; bOut.textContent=dir==='back'&&forced?'Save':'↓ Check OUT'+n;
+  var key=_qrBack()?'b'+qrSelectedNames().join('|'):'go';
+  var lb=document.querySelector('#qr-call-lbl span'); if(lb) lb.textContent=key==='go'?'(type it, or tap a call)':'(filled in, you can change it)';
+  if(key!==_qrCallKey){ var was=_qrCallKey; _qrCallKey=key;
+    if(call.dataset.typed==='1' && call.value.trim()) _renderCallPicksEq('qr-call');   // a number they typed is never replaced
+    else if(key!=='go'){ var own=its.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
+      call.value=own.length===1?own[0]:''; call.dataset.auto=''; call.placeholder=own.length>1?'Each item keeps its own call #':'Dispatched call #'; _renderCallPicksEq('qr-call'); }
+    else if(was.charAt(0)==='b'){ var last=''; try{ last=sessionStorage.getItem('qr_last_call')||''; }catch(e){} if(_qrMoveFrom().indexOf(last)>=0) last=''; call.value=last; call.dataset.auto='1'; call.placeholder='Dispatched call #'; if(_qrMember) _autofillCallForMember(_qrMember.id,'qr-call'); }
+  }
+  var al=document.getElementById('qr-also'); if(!al){ al=document.createElement('div'); al.id='qr-also'; document.getElementById('qr-items-list').insertAdjacentElement('afterend',al); }
+  var names=qrSelectedNames(), hide=['Not Active'].concat(_qrScannerIsMember()?['Missing','Damaged']:[]);
+  al.innerHTML=(_qrBack()&&!forced)||(_qrGeneral&&!names.length)?_alsoOutHTML((_qrAllItems||[]).filter(function(i){ return me&&i.status==='OUT'&&_eqU(String(i.member||'').replace(/\(.*$/,''))===me&&!isCarItem(i.name)&&names.indexOf(i.name)<0&&hide.indexOf(i.equipStatus)<0; }),'_qrAddRow').replace('You also have',names.length?'You also have':'You have'):'';
+  var nt=document.getElementById('qr-note'); if(!nt){ nt=document.createElement('div'); nt.id='qr-note'; nt.style.cssText='font-size:12px;color:#6b7280;text-align:center;margin-top:8px'; bIn.parentElement.insertAdjacentElement('afterend',nt); }
+  nt.textContent=only?'Need to take it out instead? Contact an admin.':'';
+}
+function _qrAddRow(row){ var it=(_qrAllItems||[]).find(function(i){ return i.row===row; }); if(it&&_qrExtraItems.indexOf(it.name)<0&&it.name!==_qrName){ _qrExtraItems.push(it.name); qrRenderItemsList(); } }
 
 function qrUpdateMoveOpt() {
   // "Moving item between calls" only applies if a selected item is already OUT.
@@ -4123,14 +4188,14 @@ function qrRenderItemsList() {
   var el = document.getElementById('qr-items-list');
   if (!el) return;
   var all = (_qrGeneral ? [] : [{name: _qrName, main: true}]).concat(_qrExtraItems.map(function(n){ return {name:n, main:false}; }));
-  if (all.length === 0) { el.innerHTML = '<div style="font-size:13px;color:#aaa;padding:8px 2px">No items yet — search below to add.</div>'; return; }
+  if (all.length === 0) { el.innerHTML = '<div style="font-size:13px;color:#aaa;padding:8px 2px">No items yet — search below to add.</div>'; _qrSync(); return; }
   el.innerHTML = all.map(function(it, idx) {
     return '<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 8px;background:#f8fafc;border-radius:8px;margin-bottom:4px">'
       + '<span style="font-size:13px;font-weight:600;color:#1a1a1a">'+esc(it.name)+(it.main?' <span style="font-size:10px;color:#aaa;font-weight:400">(scanned)</span>':'')+'</span>'
       + (!it.main ? '<button onclick="qrRemoveItem('+idx+')" style="background:none;border:none;color:#c0392b;font-size:18px;cursor:pointer;padding:0 4px;line-height:1">\u2715</button>' : '')
       + '</div>';
   }).join('');
-  qrUpdateMoveOpt();
+  qrUpdateMoveOpt(); _qrSync();
 }
 
 function qrRemoveItem(idx) {
@@ -4143,9 +4208,12 @@ function qrItemSearch() {
   var res = document.getElementById('qr-item-results');
   if (!q) { res.style.display='none'; return; }
   var taken = qrSelectedNames();
-  var _mv = _qrScannerIsMember();
+  var _mv = _qrScannerIsMember(), _dir = _qrDir();
   var matches = _qrAllItems.filter(function(it){
-    if (_mv && _qrMemberReason(it)) return false;   // members: nothing broken/missing/someone else's (Nov 2026)
+    if (_mv) {   // members: nothing broken or missing; bringing back offers what is out, taking out offers what is in
+      if (['Damaged','Missing'].indexOf(it.equipStatus)>=0) return false;
+      if (_dir==='back' ? it.status!=='OUT' : _dir==='go' && it.status==='OUT') return false;
+    }
     return it.equipStatus !== 'Not Active' && it.name.toLowerCase().indexOf(q) >= 0 && taken.indexOf(it.name) < 0;
   }).slice(0, 8);
   if (!matches.length) { res.style.display='none'; return; }
@@ -4284,14 +4352,14 @@ function qrSubmit(action) {
       }
     }
   } else {
-    if (!call)   { alert('Please enter the call number.'); return; }
-    if (!ccnc)   { alert('Please select a status.'); return; }
+    if (!call && !_qrBack())   { alert('Please enter the call number.'); return; }
+    if (!ccnc)   { alert('Please pick where it is.'); return; }
     if (ccnc === 'CNC' && !cncNote) { alert('Please describe where the item is.'); return; }
     // CNC guard: a CNC item (wrong location) may be signed OUT — it's still in a member's
     // possession, just misplaced — but must NOT be signed IN, since that would wrongly
     // mark it as returned to its correct home location.
     if (action === 'IN' && ccnc === 'CNC') {
-      alert('\u26a0\ufe0f CNC items can\'t be checked IN.\n\nThe item is in the wrong location. Sign it OUT, or select "CC \u2014 Correct location" once it\'s back at its correct home.');
+      alert('Only items that are back home can be checked in.\n\nPick "Back home", or tap Save to record where it is now.');
       return;
     }
   }
@@ -4312,7 +4380,7 @@ function qrSubmit(action) {
     }
   });
   if (cncInBlocked.length > 0) {
-    alert('\u26a0\ufe0f CNC items can\'t be checked IN: ' + cncInBlocked.join(', ') + '.\n\nThe item is in the wrong location. Sign it OUT, or select "CC \u2014 Correct location" once it\'s back at its correct home.');
+    alert('Not checked in: ' + cncInBlocked.join(', ') + '.\n\nPick "Back home" if it is back in its regular place.');
     return;
   }
   if (blocked.length > 0) {
@@ -4326,7 +4394,8 @@ function qrSubmit(action) {
   if (_miss.length) _eqTellMissingFound(_miss, member, '', call);
   window._qrSubmitBusy = Date.now();
   var allNames = qrSelectedNames();
-  try{ if(call) sessionStorage.setItem('qr_last_call', call); }catch(e){}
+  try{ if(call && action==='OUT' && !_qrBack()) sessionStorage.setItem('qr_last_call', call); }catch(e){}   // an old call from a return is not the next one
+  var ownCall={}, keepOwn=_qrBack(); _qrSelItems().forEach(function(i){ ownCall[i.name]=keepOwn?String(i.call||'').trim():''; });
   var total = allNames.length;
   // Instant: confirm on screen right away; the sheet save runs behind it (retries, then a red
   // "tap to retry" banner, kept on this phone until it saves).
@@ -4337,12 +4406,13 @@ function qrSubmit(action) {
   var icon = document.getElementById('qr-conf-icon');
   icon.style.background = action==='IN' ? '#1a3a5c' : '#c0392b';
   icon.textContent = action==='IN' ? '\u2713' : '\u2193';
-  document.getElementById('qr-conf-title').textContent = action==='IN' ? 'Checked IN' : 'Checked OUT';
+  document.getElementById('qr-conf-title').textContent = action==='IN' ? 'Checked IN' : keepOwn ? 'Saved' : 'Checked OUT';
+  _qrSelItems().forEach(function(i){ i.call=call||ownCall[i.name]||''; i.status=action; i.member=member; i.isCNC=ccnc==='CNC'; i.cncNote=cncNote; });   // the next scan on this page sees the new state
   var det = document.getElementById('qr-conf-detail');
-  var baseDetail = total + ' item' + (total>1?'s':'') + ' \u00b7 BC-' + member + (call !== 'SHIFT' ? ' \u00b7 Call #' + call : '');
+  var baseDetail = total + ' item' + (total>1?'s':'') + ' \u00b7 BC-' + member + (call && call !== 'SHIFT' ? ' \u00b7 Call #' + call : '');
   det.textContent = baseDetail + ' \u00b7 \u23f3 saving\u2026';
   Promise.all(allNames.map(function(name){
-    return _eqSave({action:'checkInByName', name:name, status:action, member:member, call:call, ccSel:ccnc, cncNote:cncNote}, {row:'n:'+name, name:name}, action);
+    return _eqSave({action:'checkInByName', name:name, status:action, member:member, call:call||ownCall[name]||'', ccSel:ccnc, cncNote:cncNote}, {row:'n:'+name, name:name}, action);
   })).then(function(results){
     var ok = results.every(function(x){ return !!x; });
     det.textContent = baseDetail + (ok ? ' \u00b7 \u2713 saved' : ' \u00b7 \u26a0\ufe0f not saved yet \u2014 tap the red banner to retry');
