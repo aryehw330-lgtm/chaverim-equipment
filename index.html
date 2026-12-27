@@ -2424,7 +2424,6 @@ function renderModalItemList() {
 }
 // "Where is it?" in plain words. On a call CC means Condition Corrected, on equipment it meant Correct location, so the letters
 // are not shown on equipment any more; the sheet still gets the same codes from the hidden list (owner, Dec 27 2026).
-var _whereOpen={};
 function _whereRender(selId, back, home, only){
   var sel=document.getElementById(selId); if(!sel) return; var box=document.getElementById(selId+'-where');
   if(!box){ box=document.createElement('div'); box.id=selId+'-where'; box.style.marginBottom='12px'; sel.parentNode.insertBefore(box, sel.nextSibling); sel.style.display='none';
@@ -2433,12 +2432,10 @@ function _whereRender(selId, back, home, only){
   var o=back?[['CC','Back home'+(home?': '+e(home):''),'In its regular place'],['MOVE','Going to another call','Pick the new call above'],['TRUCK','In a vehicle','Not put back yet'],['CNC','Somewhere else','You will write where']]
             :[['CC','At the call','Going there now, or already there'],['TRUCK','In a vehicle','Staying in a car or truck'],['CNC','Somewhere else','You will write where']];
   if(only) o=o.slice(0,1);
-  var cur=sel.value, btn=function(x){ var on=x[0]===cur; return '<button type="button" data-where="'+x[0]+'" onclick="_wherePick(\''+selId+'\',\''+x[0]+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+x[1]+'<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:1px">'+x[2]+'</div></button>'; };
-  var picked=o.filter(function(x){ return x[0]===cur; })[0], open=!picked||_whereOpen[selId];
-  box.innerHTML=(picked?btn(picked):'')+(picked&&o.length>1?'<button type="button" data-where="more" onclick="_whereOpen[\''+selId+'\']=!_whereOpen[\''+selId+'\'];_whereRender(\''+selId+'\','+!!back+',\''+e(home)+'\','+!!only+')" style="background:none;border:none;padding:6px 2px;min-height:36px;font-size:13px;font-weight:700;color:#1d4ed8;cursor:pointer;font-family:inherit">'+(cur!=='CC'?'Change':back?'Not there?':'Somewhere else?')+' '+(open?'▴':'▾')+'</button>':'')
-    +(open?o.filter(function(x){ return x!==picked; }).map(btn).join(''):'');
+  var cur=sel.value, btn=function(x){ var on=x[0]===cur; return '<button type="button" data-where="'+x[0]+'" onclick="_wherePick(\''+selId+'\',\''+x[0]+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+x[1]+(on?'<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:1px">'+x[2]+'</div>':'')+'</button>'; };
+  box.innerHTML=o.map(btn).join('');   // all the choices on the page, nothing folded (owner, Dec 27 2026)
 }
-function _wherePick(selId, v){ var s=document.getElementById(selId); if(!s) return; s.value=v; _whereOpen[selId]=false; if(s.onchange) s.onchange(); }
+function _wherePick(selId, v){ var s=document.getElementById(selId); if(!s) return; s.value=v; if(s.onchange) s.onchange(); }
 // Other things this person still has out: one tap adds them to the same check-in.
 function _alsoOutHTML(list, fn){
   if(!list.length) return ''; var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
@@ -2461,7 +2458,7 @@ function _modalSyncBack(){
   var back=_modalBack(); if(t) t.textContent = back?'Check In':'Check In / Out'; var sub=document.querySelector('#checkout-modal .modal-sub'); if(sub) sub.style.display=back?'none':'';
   var key=back?'b'+modalItems.map(function(i){return i.row;}).join():'go'; if(key===_modalBackKey) return;
   var was=_modalBackKey; _modalBackKey=key;
-  var lb=document.querySelector('#modal-call-lbl span'); if(lb) lb.textContent=back?'(filled in, you can change it)':'(type it, or tap a call)';
+  var lb=document.querySelector('#modal-call-lbl span'); if(lb) lb.textContent=back?(modalItems.some(function(i){ return String(i.call||'').trim(); })?'(filled in, you can change it)':'(type it if you know it)'):'(type it, or tap a call)';
   if(_modalTyped && call.value.trim()){ if(back){ _callPicksData['modal-call']=null; _renderCallPicksEq('modal-call'); } return; }   // a number they typed is never replaced
   if (back) {
     var own=modalItems.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
@@ -2680,7 +2677,7 @@ function openCheckout(row, action) {
     return;
   }
   if (!document.getElementById('checkout-modal').classList.contains('open')) {
-    modalItems = []; _modalDir = action==='OUT'?'OUT':'IN'; _modalBackKey=''; _modalTyped=false; _whereOpen={};
+    modalItems = []; _modalDir = action==='OUT'?'OUT':'IN'; _modalBackKey=''; _modalTyped=false;
     document.getElementById('modal-member').value='';
     document.getElementById('modal-call').value='';
     document.getElementById('modal-ccnc').value='';
