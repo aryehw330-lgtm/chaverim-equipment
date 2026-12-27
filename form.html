@@ -2065,6 +2065,22 @@ function _eqTellReport(type, item, note, loc, member){
     return fetch('https://us-east1-cobc-dispatch.cloudfunctions.net/backupPush',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({authToken:t,target:'dispatchers',title:title,body:[note,loc,by].filter(Boolean).join(' · '),url:'/cobc-dispatch/?page=equipment'})});
   }).catch(function(){});
 }
+// Saves a report, tells staff, and marks the item (Missing / Damaged / Need More), same as the dispatch app.
+// Resolves once the report is saved. notMarked() runs if the item itself could not be marked.
+function _eqSendReport(type, item, it, note, member, notMarked){
+  var cncNote = note ? ('CNC - '+type+': '+note) : ('CNC - '+type);
+  return postJ({action:'submitReport',type:type,item:item,location:it?it.homeLocation:'',note:note,member:member,cncNote:cncNote,row:it?it.row:null})
+  .then(function(data){
+    if(!data || !data.success) throw new Error((data&&data.error)||'Unknown');
+    _eqTellReport(type,item,note,it?it.homeLocation:'',member);
+    if(it){
+      var st=['Missing','Damaged','Need More'].indexOf(type)>=0?type:'';
+      if(st) postJ({action:'updateEquipmentStatus',row:it.row,status:st,note:note,member:member}).then(function(d){ if(!d||!d.success) notMarked(st); }).catch(function(){ notMarked(st); });
+      postJ({action:'updateCNCNote',row:it.row,cncNote:cncNote,member:member}).catch(function(){});
+      it.ccnc=cncNote; it.isCNC=true; it.cncNote=note?type+': '+note:type; if(st) it.equipStatus=st;
+    }
+  });
+}
 function submitReport(){
   var item=document.getElementById('rpt-item').value;
   var member=document.getElementById('rpt-member').value.trim();
@@ -2074,29 +2090,49 @@ function submitReport(){
   if(!member){alert('Please enter your BC member number.');return;}
   var it=items.find(function(i){return i.name===item;});
   showLoad(true);
-  var cncNote = note ? ('CNC - '+rptType+': '+note) : ('CNC - '+rptType);
-  postJ({action:'submitReport',type:rptType,item:item,location:it?it.homeLocation:'',note:note,member:member,cncNote:cncNote,row:it?it.row:null})
-  .then(function(data){
-    if(data.success){
-      _eqTellReport(rptType,item,note,it?it.homeLocation:'',member);
-      if(it){
-        // Missing / Damaged / Need More also mark the item itself, same as the dispatch app.
-        var st=['Missing','Damaged','Need More'].indexOf(rptType)>=0?rptType:'';
-        if(st){
-          var notMarked=function(){ showToast('Report sent, but the item was not marked '+st); };
-          postJ({action:'updateEquipmentStatus',row:it.row,status:st,note:note,member:member}).then(function(d){ if(!d||!d.success) notMarked(); }).catch(notMarked);
-        }
-        postJ({action:'updateCNCNote',row:it.row,cncNote:cncNote,member:member});
-        var idx2=items.findIndex(function(i){return i.row===it.row;});
-        if(idx2>=0&&st) items[idx2].equipStatus=st;
-        if(idx2>=0){ items[idx2].ccnc=cncNote; items[idx2].isCNC=true; items[idx2].cncNote=note?rptType+': '+note:rptType; }
-        updateStats();renderInventory();renderDashboard();
-      }
-      showToast('Report submitted');
-      document.getElementById('rpt-item').value='';document.getElementById('rpt-member').value='';document.getElementById('rpt-note').value='';
-      document.querySelectorAll('.rt-btn').forEach(function(b){b.classList.remove('sel');});rptType='';
-    } else{showToast('Error: '+(data.error||'Unknown'));}
-  }).catch(function(){showToast('Network error');}).finally(function(){showLoad(false);});
+  _eqSendReport(rptType,item,it,note,member,function(st){ showToast('Report sent, but the item was not marked '+st); })
+  .then(function(){
+    if(it){ updateStats();renderInventory();renderDashboard(); }
+    showToast('Report submitted');
+    document.getElementById('rpt-item').value='';document.getElementById('rpt-member').value='';document.getElementById('rpt-note').value='';
+    document.querySelectorAll('.rt-btn').forEach(function(b){b.classList.remove('sel');});rptType='';
+  }).catch(function(e){showToast(e instanceof TypeError?'Network error':'Error: '+e.message);}).finally(function(){showLoad(false);});
+}
+// ── "Report a problem" on the sticker page: the item and the person are already known ──
+var _qrRepType='', _qrRepBusy=false;
+function _qrRepReset(){
+  _qrRepType=''; _qrRepBusy=false;
+  var g=function(i){ return document.getElementById(i); };
+  g('qr-rep').style.display=(_qrGeneral||!_qrMember)?'none':'block';
+  g('qr-rep-open').style.display=''; g('qr-rep-box').style.display='none'; g('qr-rep-done').style.display='none';
+  g('qr-rep-note').value=''; g('qr-rep-msg').textContent=''; g('qr-rep-send').disabled=false; g('qr-rep-send').textContent='Send report';
+  _qrRepTypes();
+}
+function _qrRepTypes(){
+  document.getElementById('qr-rep-types').innerHTML=[['Damaged','Damaged'],['Missing','Missing'],['Need More','Need more'],['Other','Other']].map(function(o){ var on=o[0]===_qrRepType;
+    return '<button type="button" aria-pressed="'+on+'" onclick="_qrRepType=\''+o[0]+'\';_qrRepTypes()" style="padding:13px 8px;border-radius:9px;font-size:15px;font-weight:700;cursor:pointer;border:1.5px solid '+(on?'#1a3a5c':'#d1d5db')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a3a5c')+'">'+o[1]+'</button>'; }).join('');
+}
+function qrRepOpen(){
+  document.getElementById('qr-rep-open').style.display='none';
+  var b=document.getElementById('qr-rep-box'); b.style.display='block';
+  try{ b.scrollIntoView({behavior:'smooth',block:'end'}); }catch(e){}
+}
+function qrRepSend(){
+  if(_qrRepBusy) return;
+  var g=function(i){ return document.getElementById(i); }, msg=g('qr-rep-msg'), btn=g('qr-rep-send'), note=g('qr-rep-note').value.trim(), type=_qrRepType;
+  if(!type){ msg.textContent='Pick what the problem is.'; return; }
+  if(!note){ msg.textContent='Describe the problem.'; return; }
+  if(!_qrMember){ msg.textContent='Please sign in again.'; return; }
+  var it=(_qrAllItems||[]).find(function(x){ return x.name===_qrName; });
+  if(!it){ msg.textContent='The item is still loading. Try again in a moment.'; return; }
+  msg.textContent=''; _qrRepBusy=true; btn.disabled=true; btn.textContent='Sending…';
+  var done=g('qr-rep-done');
+  _eqSendReport(type,_qrName,it,note,String(_qrMember.id),function(st){ done.textContent='Report sent, but the item was not marked '+st+'. Please tell dispatch.'; done.style.background='#fff4e5'; done.style.color='#b45309'; })
+  .then(function(){
+    g('qr-rep-box').style.display='none';
+    done.style.background='#e8f5e9'; done.style.color='#2e7d32'; done.textContent='Report sent to dispatch and admins.'; done.style.display='block';
+  }).catch(function(e){ msg.textContent='Not sent: '+(e instanceof TypeError?'no connection. Try again.':e.message); })
+  .finally(function(){ _qrRepBusy=false; btn.disabled=false; btn.textContent='Send report'; });
 }
 
 // ── Member phone numbers: the server only sends them with a valid session pass,
@@ -3645,6 +3681,18 @@ function toggleAlertRecipient(memberId, enabled) {
         <button id="qr-btn-in" onclick="qrSubmit('IN')" style="padding:18px;background:#1a3a5c;color:#fff;border:none;border-radius:10px;font-size:18px;font-weight:700;cursor:pointer">✓ IN</button>
         <button id="qr-btn-out" onclick="qrSubmit('OUT')" style="padding:18px;background:#c0392b;color:#fff;border:none;border-radius:10px;font-size:18px;font-weight:700;cursor:pointer">↓ OUT</button>
       </div>
+      <!-- Report a problem with the scanned item (owner, Dec 26 2026) -->
+      <div id="qr-rep" style="margin-top:14px;text-align:center">
+        <button type="button" id="qr-rep-open" onclick="qrRepOpen()" style="padding:12px 16px;background:none;border:none;color:#1a3a5c;font-size:14px;font-weight:700;text-decoration:underline;cursor:pointer">Report a problem</button>
+        <div id="qr-rep-box" style="display:none;text-align:left;border-top:1px solid #eee;padding-top:14px">
+          <div style="font-size:14px;font-weight:700;color:#333;margin-bottom:8px">What's the problem?</div>
+          <div id="qr-rep-types" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px"></div>
+          <input id="qr-rep-note" oninput="document.getElementById('qr-rep-msg').textContent=''" type="text" maxlength="200" placeholder="Describe it, e.g. cord is torn" style="width:100%;border:1.5px solid #ddd;border-radius:9px;padding:14px 12px;font-size:16px;outline:none;margin-bottom:8px"/>
+          <div id="qr-rep-msg" role="status" style="color:#c0392b;font-size:13px;font-weight:600;min-height:18px;margin-bottom:6px"></div>
+          <button type="button" id="qr-rep-send" onclick="qrRepSend()" style="width:100%;padding:15px;background:#1a3a5c;color:#fff;border:none;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer">Send report</button>
+        </div>
+        <div id="qr-rep-done" role="status" style="display:none;background:#e8f5e9;color:#2e7d32;border-radius:9px;padding:12px;font-size:14px;font-weight:700"></div>
+      </div>
     </div>
   </div>
   <div id="qr-confirm" style="display:none;align-items:center;justify-content:center;min-height:100vh;padding:1rem">
@@ -3826,6 +3874,7 @@ function qrShowForm() {
   }
   _qrIsCobc4 = !_qrGeneral && isCarItem(_qrName);
   try{ _qrSignedBar(); }catch(e){}
+  try{ _qrRepReset(); }catch(e){}
   if (_qrMember) {
     document.getElementById('qr-member').value = _qrMember.id;
     document.getElementById('qr-member-display').style.display = 'block';
