@@ -471,8 +471,8 @@ body.dark .btn-ghost{background:var(--surface2);color:var(--text);border-color:v
       <input id="modal-member" type="text" inputmode="numeric" placeholder="e.g. 38"/>
     </div>
     <div class="input-group" id="modal-call-group">
-      <label class="field-label" id="modal-call-lbl">Call Number <span style="font-weight:500;text-transform:none;letter-spacing:0">(type it, or tap a call)</span></label>
-      <input id="modal-call" type="text" inputmode="numeric" placeholder="Dispatched call #" oninput="_modalTyped=!!this.value.trim()"/>
+      <label class="field-label" id="modal-call-lbl">Call Number <span style="font-weight:500;text-transform:none;letter-spacing:0"></span></label>
+      <input id="modal-call" type="text" inputmode="numeric" placeholder="Tap to pick, or type it" oninput="_modalTyped=!!this.value.trim()"/>
     </div>
     <div class="input-group" id="modal-ccnc-group">
       <label class="field-label">Status</label>
@@ -2422,20 +2422,40 @@ function renderModalItemList() {
   updateCCLabel();
   _modalSyncBack();
 }
+// Two clean boxes (owner, Dec 27 2026): touch the call number box and the calls open under it; typing always works.
+var _dropArrow="url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23556' stroke-width='2'/%3E%3C/svg%3E\")";
+function _dropLook(el, on){ el.style.backgroundImage=on?_dropArrow:'none'; el.style.backgroundRepeat='no-repeat'; el.style.backgroundPosition='right 14px center'; el.style.paddingRight='38px'; }
+function _dropBox(f, box, list, info){
+  var g=f.parentNode; g.style.position='relative'; f.setAttribute('autocomplete','off'); _dropLook(f, !!list);
+  var was=box.firstChild&&box.firstChild.getAttribute&&box.firstChild.getAttribute('data-drop')==='open';
+  if(!f._drop){ f._drop=true;
+    var shut=function(e){ if(e.target===f||box.contains(e.target)) return; var d=box.querySelector('[data-drop]'); if(d){ d.style.display='none'; d.setAttribute('data-drop','shut'); } };
+    document.addEventListener('focusin',shut);
+    // typing narrows the list to the numbers that start the same; nothing left = it gets out of the way
+    f.addEventListener('input',function(){ var d=box.querySelector('[data-drop]'), v=f.value.trim(), n=0; if(!d) return; Array.prototype.forEach.call(d.children,function(x){ var ok=!v||(x.getAttribute('data-num')||'').indexOf(v)===0; x.style.display=ok?'block':'none'; if(ok) n++; }); d.style.display=n?'block':'none'; d.setAttribute('data-drop',n?'open':'shut'); });
+    var show=function(){ var d=box.querySelector('[data-drop]'); if(!d||d.getAttribute('data-drop')==='open') return; Array.prototype.forEach.call(d.children,function(x){ x.style.display='block'; }); d.style.top=(f.offsetTop+f.offsetHeight+4)+'px'; d.style.display='block'; d.setAttribute('data-drop','open'); };
+    f.addEventListener('focus',show); f.addEventListener('click',show);
+    document.addEventListener('click',shut,true); }
+  box.innerHTML=(list?'<div data-drop="'+(was?'open':'shut')+'" style="display:'+(was?'block':'none')+';position:absolute;left:0;right:0;top:'+(f.offsetTop+f.offsetHeight+4)+'px;z-index:60;background:#fff;border:1.5px solid #1a3a5c;border-radius:12px;padding:4px 8px;max-height:270px;overflow-y:auto;-webkit-overflow-scrolling:touch;box-shadow:0 12px 30px rgba(0,0,0,.28)">'+list+'</div>':'')
+    +(info?'<div data-info="1" style="font-size:12.5px;font-weight:600;color:#1a3a5c;margin:'+(parseFloat(getComputedStyle(f).marginBottom)>4?'-7px':'5px')+' 2px 10px">✓ '+info+'</div>':'');
+}
+function _dropShut(f, box){ var d=box&&box.querySelector('[data-drop]'); if(d) d.setAttribute('data-drop','shut'); if(f) f.blur(); }
+function _dropRow(on, mine, click, num, type, where){
+  return '<button type="button" data-num="'+num+'" onclick="'+click+'" style="display:block;width:100%;text-align:left;border:none;border-bottom:1px solid #e8ebef;background:'+(on?'#e6eef7':'#fff')+';color:#1a1a1a;border-radius:0;padding:10px 6px;min-height:46px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+'#'+num+' · '+type+(mine?' <span style="font-size:11px;font-weight:800;background:#d4a93a;color:#1a1300;border-radius:6px;padding:1px 6px;margin-left:3px">Your call</span>':'')+(where?'<div style="font-size:12px;font-weight:500;color:#5b6573;margin-top:1px">'+where+'</div>':'')+'</button>'; }
+function _dropHead(t){ return '<div style="font-size:11px;font-weight:700;color:#6b7280;margin:8px 6px 2px">'+t+'</div>'; }
 // "Where is it?" in plain words. On a call CC means Condition Corrected, on equipment it meant Correct location, so the letters
 // are not shown on equipment any more; the sheet still gets the same codes from the hidden list (owner, Dec 27 2026).
 function _whereRender(selId, back, home, only){
-  var sel=document.getElementById(selId); if(!sel) return; var box=document.getElementById(selId+'-where');
-  if(!box){ box=document.createElement('div'); box.id=selId+'-where'; box.style.marginBottom='12px'; sel.parentNode.insertBefore(box, sel.nextSibling); sel.style.display='none';
-    var l=sel.parentNode.querySelector('label'); if(l) l.textContent='Where is it?'; }
-  var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
-  var o=back?[['CC','Back home'+(home?': '+e(home):''),'In its regular place'],['MOVE','Going to another call','Pick the new call above'],['TRUCK','In a vehicle','Not put back yet'],['CNC','Somewhere else','You will write where']]
-            :[['CC','At the call','Going there now, or already there'],['TRUCK','In a vehicle','Staying in a car or truck'],['CNC','Somewhere else','You will write where']];
+  var sel=document.getElementById(selId); if(!sel) return; var l=sel.parentNode.querySelector('label'); if(l) l.textContent='Where is it?';
+  var o=back?[['CC','Back home'+(home?': '+home:'')],['MOVE','Going to another call'],['TRUCK','Keeping in vehicle'],['CNC','Wrong location']]
+            :[['CC','At the call, or on the way (CC)'],['TRUCK','Keeping in vehicle'],['CNC','Wrong location']];
   if(only) o=o.slice(0,1);
-  var cur=sel.value, btn=function(x){ var on=x[0]===cur; return '<button type="button" data-where="'+x[0]+'" onclick="_wherePick(\''+selId+'\',\''+x[0]+'\')" style="display:block;width:100%;text-align:left;margin-bottom:6px;border:'+(on?'2px solid #1a3a5c':'1.5px solid #ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:12px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">'+(on?'✓ ':'')+x[1]+(on?'<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:1px">'+x[2]+'</div>':'')+'</button>'; };
-  box.innerHTML=o.map(btn).join('');   // all the choices on the page, nothing folded (owner, Dec 27 2026)
+  var v=sel.value, now=Array.prototype.map.call(sel.options,function(p){ return p.value+p.text; }).join('|'), want=(v?'':'Tap to choose|')+o.map(function(x){ return x[0]+x[1]; }).join('|'); if(now===want) return;
+  while(sel.options.length) sel.remove(0);
+  if(!v) sel.add(new Option('Tap to choose',''));
+  o.forEach(function(x){ var p=new Option(x[1],x[0]); if(x[0]==='MOVE') p.id=selId==='qr-ccnc'?'qr-move-opt':selId==='coModalCCNC'?'coModalMoveOpt':''; if(x[0]==='CC'&&selId==='modal-ccnc') p.id='opt-cc'; sel.add(p); });
+  sel.value=o.some(function(x){ return x[0]===v; })?v:(v?'CC':''); _dropLook(sel,true); sel.style.webkitAppearance='none'; sel.style.appearance='none';
 }
-function _wherePick(selId, v){ var s=document.getElementById(selId); if(!s) return; s.value=v; if(s.onchange) s.onchange(); }
 // Other things this person still has out: one tap adds them to the same check-in.
 function _alsoOutHTML(list, fn){
   if(!list.length) return ''; var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
@@ -2458,14 +2478,14 @@ function _modalSyncBack(){
   var back=_modalBack(); if(t) t.textContent = back?'Check In':'Check In / Out'; var sub=document.querySelector('#checkout-modal .modal-sub'); if(sub) sub.style.display=back?'none':'';
   var key=back?'b'+modalItems.map(function(i){return i.row;}).join():'go'; if(key===_modalBackKey) return;
   var was=_modalBackKey; _modalBackKey=key;
-  var lb=document.querySelector('#modal-call-lbl span'); if(lb) lb.textContent=back?(modalItems.some(function(i){ return String(i.call||'').trim(); })?'(filled in, you can change it)':'(type it if you know it)'):'(type it, or tap a call)';
-  if(_modalTyped && call.value.trim()){ if(back){ _callPicksData['modal-call']=null; _renderCallPicksEq('modal-call'); } return; }   // a number they typed is never replaced
+  var lb=document.querySelector('#modal-call-lbl span'); if(lb) lb.textContent=back?(modalItems.some(function(i){ return String(i.call||'').trim(); })?'(filled in, you can change it)':''):'';
+  if(_modalTyped && call.value.trim()){ _renderCallPicksEq('modal-call'); return; }   // a number they typed is never replaced
   if (back) {
     var own=modalItems.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
-    call.value = own.length===1?own[0]:''; call.placeholder = own.length>1?'Each item keeps its own call #':'Dispatched call #';
-    _callPicksData['modal-call']=null; _renderCallPicksEq('modal-call');
+    call.value = own.length===1?own[0]:''; call.placeholder = own.length>1?'Each item keeps its own call #':'Tap to pick, or type it';
+    _renderCallPicksEq('modal-call');
   } else if (was.charAt(0)==='b') {
-    call.value=''; call.placeholder='Dispatched call #';
+    call.value=''; call.placeholder='Tap to pick, or type it';
     if (modalItems.length) _autofillCallForMember((document.getElementById('modal-log-for')||{}).value||(loggedInMember?loggedInMember.id:''),'modal-call');
   }
 }
@@ -2564,20 +2584,14 @@ function _renderCallPicksEq(fieldId){
   if(!box){ box=document.createElement('div'); box.id=fieldId+'-picks'; fld.parentNode.insertBefore(box, fld.nextSibling);
     fld.addEventListener('input', function(){ _renderCallPicksEq(fieldId); }); }
   var d=_callPicksData[fieldId]||{mine:[],all:[]};
-  var list=(d.mine.length?d.mine:d.all).slice(0,6);
-  if(!list.length){ box.innerHTML=''; return; }
-  var cur=String(fld.value||'').trim();
-  var e=function(s){ return String(s||'').replace(/[<>&"']/g,''); };
-  box.innerHTML='<div style="font-size:11px;font-weight:700;color:#666;margin:6px 0 4px">'+(d.mine.length?(d.mine.length>1?'You’re on '+d.mine.length+' calls — tap the right one:':'Your call:'):'Open calls — tap one:')+'</div>'
-    +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+list.map(function(c){
-      var on=cur===c.num;
-      return '<button type="button" onclick="_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')" style="border:1.5px solid '+(on?'#1a3a5c':'#ccd3dc')+';background:'+(on?'#1a3a5c':'#fff')+';color:'+(on?'#fff':'#1a1a1a')+';border-radius:999px;padding:6px 11px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">'
-        +(on?'✓ ':'')+'#'+e(c.num)+' · '+e(_eqTypeLabel(c.type))+(c.street?' · '+e(c.street):'')+(c.town?(c.street?', ':' · ')+e(c.town):'')+'</button>';
-    }).join('')+'</div>';
+  var list=d.mine.concat(d.all.filter(function(c){ return d.mine.indexOf(c)<0; })).slice(0,8);
+  var cur=String(fld.value||'').trim(), e=function(s){ return String(s||'').replace(/[<>&"']/g,''); }, where=function(c){ return e([c.street,c.town].filter(Boolean).join(', ')); };
+  var pk=list.filter(function(c){ return c.num===cur; })[0];
+  _dropBox(fld,box,list.length?_dropHead('Open calls')+list.map(function(c){ return _dropRow(cur===c.num,d.mine.indexOf(c)>=0,'_pickCallNumEq(\''+fieldId+'\',\''+e(c.num)+'\')',e(c.num),e(_eqTypeLabel(c.type)),where(c)); }).join(''):'',pk?[e(_eqTypeLabel(pk.type)),where(pk)].filter(Boolean).join(' · '):'');
 }
 function _pickCallNumEq(fieldId, num){
   var f=document.getElementById(fieldId); if(!f) return;
-  f.value=num; if(fieldId==='modal-call') _modalTyped=true; try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
+  f.value=num; if(fieldId==='modal-call') _modalTyped=true; _dropShut(f,document.getElementById(fieldId+'-picks')); try{ if(typeof haptic==='function') haptic('light'); }catch(e){}
   _renderCallPicksEq(fieldId);
 }
 function _autofillCallForMember(unitId, fieldId){
@@ -2622,7 +2636,7 @@ function _autofillCallForMember(unitId, fieldId){
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
       var _mv=(document.getElementById('modal-ccnc')||{}).value==='MOVE' && fieldId==='modal-call' && modalItems.some(function(i){ return approvedOnly[0] && String(i.call||'').trim()===approvedOnly[0].num; });   // moving: not the call it is already on
-      if(fld && !fld.value && approvedOnly.length===1 && !_mv) fld.value=approvedOnly[0].num;
+      if(fld && !fld.value && approvedOnly.length===1 && !_mv && !(fieldId==='modal-call'&&_modalBack())) fld.value=approvedOnly[0].num;
       _callPicksData[fieldId]={mine:mine, all:all};
       _renderCallPicksEq(fieldId);
     }).catch(function(){});
@@ -2781,13 +2795,7 @@ function toggleCNCNote() {
   if (v==='TRUCK') loadVehiclesIntoPicker();
   _modalSyncBack();
 }
-// Update the CC option wording based on whether the item(s) are being returned or taken out
-function updateCCLabel() {
-  var opt = document.getElementById('opt-cc');
-  if (!opt) return;
-  var anyOut = modalItems.some(function(i){ return i.status==='OUT'; });
-  opt.textContent = anyOut ? 'CC / Home Location' : 'CC / Brought to correct call number';
-}
+function updateCCLabel(){}   // the choices are written by _whereRender now
 // Load fleet vehicles from Firestore config/vehicles into the picker (falls back to text input)
 var _vehiclesCache = null;
 // If the list came back empty (sign-in not finished yet), try again once the sign-in changes.
@@ -4863,7 +4871,7 @@ function toggleAlertRecipient(memberId, enabled) {
       </div>
       <div id="qr-call-group">
         <label style="font-size:13px;font-weight:600;color:#555;display:block;margin-bottom:5px">Call Number</label>
-        <input id="qr-call" type="text" inputmode="numeric" placeholder="Dispatched call #"
+        <input id="qr-call" type="text" inputmode="numeric" placeholder="Tap to pick, or type it"
           style="width:100%;border:1.5px solid #ddd;border-radius:9px;padding:14px 12px;font-size:16px;outline:none;margin-bottom:13px"/>
       </div>
       <div id="qr-ccnc-group">
