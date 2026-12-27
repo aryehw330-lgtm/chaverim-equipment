@@ -2080,8 +2080,15 @@ function submitReport(){
     if(data.success){
       _eqTellReport(rptType,item,note,it?it.homeLocation:'',member);
       if(it){
+        // Missing / Damaged / Need More also mark the item itself, same as the dispatch app.
+        var st=['Missing','Damaged','Need More'].indexOf(rptType)>=0?rptType:'';
+        if(st){
+          var notMarked=function(){ showToast('Report sent, but the item was not marked '+st); };
+          postJ({action:'updateEquipmentStatus',row:it.row,status:st,note:note,member:member}).then(function(d){ if(!d||!d.success) notMarked(); }).catch(notMarked);
+        }
         postJ({action:'updateCNCNote',row:it.row,cncNote:cncNote,member:member});
         var idx2=items.findIndex(function(i){return i.row===it.row;});
+        if(idx2>=0&&st) items[idx2].equipStatus=st;
         if(idx2>=0){ items[idx2].ccnc=cncNote; items[idx2].isCNC=true; items[idx2].cncNote=note?rptType+': '+note:rptType; }
         updateStats();renderInventory();renderDashboard();
       }
