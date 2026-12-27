@@ -2238,7 +2238,7 @@ function _eqApplyLocal(itemsCopy, action, member, call, ccSel, cncNote, loggedBy
   itemsCopy.forEach(function(item){
     var data={success:true};
         var idx=items.findIndex(function(i){return i.row===item.row;});
-        if(idx>=0){items[idx].status=action;items[idx].member=loggedBy?member+' (by BC-'+loggedBy+')':member;items[idx].call=call;items[idx].isCNC=ccSel==='CNC';items[idx].cncNote=cncNote;items[idx].lastUpdated=new Date().toLocaleString();}
+        if(idx>=0){items[idx].status=action;items[idx].member=loggedBy?member+' (by BC-'+loggedBy+')':member;if(call||action!=='IN')items[idx].call=call;items[idx].isCNC=ccSel==='CNC';items[idx].cncNote=cncNote;items[idx].lastUpdated=new Date().toLocaleString();}
     _eqSaving[item.row]=true; delete _eqFailed[item.row];
   });
 }
@@ -2316,6 +2316,7 @@ function _renderInventoryMember() {
   var byName=function(a,b){ return a.name.localeCompare(b.name, undefined, {numeric:true, sensitivity:'base'}); };
   var mine = all.filter(function(it){ return it.status==='OUT' && me && _eqU(it.member)===me; }).sort(byName);
   var avail = all.filter(function(it){ return it.status==='IN' && !it.isCNC; }).sort(byName);
+  var others = all.filter(function(it){ return it.status==='OUT' && mine.indexOf(it)<0; }).sort(byName);   // anyone may bring an item back (owner, Dec 27 2026); no names shown
   var card = function(it, inBtn){
     return '<div class="inv-card">'
       +'<div class="inv-top"><div class="inv-name">'+esc(it.name)+'</div></div>'
@@ -2333,7 +2334,9 @@ function _renderInventoryMember() {
   var html = gk.length ? '<div class="glance" style="display:block;margin-bottom:12px"><div class="glance-head" style="cursor:default"><span class="glance-title">Equipment at a Glance</span></div><div class="glance-list">'
     + gk.map(function(k){ return '<button class="glance-row" data-k="'+esc(k)+'" onclick="glancePick(this.dataset.k)"><span class="glance-name">'+esc(k)+'</span><span class="glance-pills"><span class="gp gp-in">'+g[k]+' avail</span></span></button>'; }).join('')
     + '</div></div>' : '';
-  if (mine.length) html += '<div class="sec-label" style="font-weight:800;margin:4px 0 8px">My items</div>'+mine.map(function(it){ return card(it,true); }).join('');
+  var back = mine.length ? '<div class="sec-label" style="font-weight:800;margin:4px 0 8px">My items</div>'+mine.map(function(it){ return card(it,true); }).join('') : '';
+  if (others.length) back += '<details id="mem-out"'+((q||window._memOutOpen)?' open':'')+' ontoggle="if(!document.getElementById(\'inv-search\').value)window._memOutOpen=this.open" style="margin-bottom:12px"><summary style="cursor:pointer;background:#1a3a5c;color:#fff;font-weight:800;font-size:15px;border-radius:12px;padding:14px 16px;list-style:none;display:flex;justify-content:space-between;align-items:center"><span>✓ Check an item back in</span><span>'+others.length+' out ▾</span></summary><div style="margin-top:10px">'+others.map(function(it){ return card(it,true); }).join('')+'</div></details>';
+  html = back + html;
   html += '<div class="sec-label" style="font-weight:800;margin:10px 0 8px">Available</div>'
        + (avail.length ? avail.map(function(it){ return card(it,false); }).join('') : '<div class="empty"><div class="empty-text">No items found</div></div>');
   document.getElementById('inv-list').innerHTML = html;
@@ -2417,6 +2420,29 @@ function renderModalItemList() {
       +'</div>';
   }).join('');
   updateCCLabel();
+  _modalSyncBack();
+}
+// Check IN was tapped and everything in the list is out: status starts on Home Location, and each item keeps the call it went out on.
+var _modalDir='', _modalBackKey='';
+function _modalAllOut(){ return modalItems.length>0 && modalItems.every(function(i){ return i.status==='OUT' && !isCarItem(i.name); }); }
+function _modalBack(){ return _modalDir==='IN' && _modalAllOut() && ['CNC','TRUCK','MOVE'].indexOf(document.getElementById('modal-ccnc').value)<0; }
+function _modalSyncBack(){
+  var sel=document.getElementById('modal-ccnc'), call=document.getElementById('modal-call'), t=document.querySelector('#checkout-modal .modal-title');
+  if (_modalDir==='IN' && _modalAllOut() && !sel.value) { sel.value='CC'; toggleCNCNote(); return; }   // toggleCNCNote comes back here
+  // A member returning someone else's item can only return it.
+  var me=_eqU(loggedInMember&&loggedInMember.id), only=_eqMemberView() && modalItems.some(function(i){ return i.status==='OUT' && !isCarItem(i.name) && _eqU(i.member)!==me; });
+  Array.prototype.forEach.call(sel.options,function(o){ if(['CNC','TRUCK','MOVE'].indexOf(o.value)>=0) o.disabled=only; });
+  var back=_modalBack(); if(t) t.textContent = back?'Check In':'Check In / Out'; var sub=document.querySelector('#checkout-modal .modal-sub'); if(sub) sub.style.display=back?'none':'';
+  var key=back?'b'+modalItems.map(function(i){return i.row;}).join():'go'; if(key===_modalBackKey) return;
+  var was=_modalBackKey; _modalBackKey=key;
+  if (back) {
+    var own=modalItems.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
+    call.value = own.length===1?own[0]:''; call.placeholder = own.length>1?'Each item keeps its own call #':'Dispatched call #';
+    _callPicksData['modal-call']=null; _renderCallPicksEq('modal-call');
+  } else if (was.charAt(0)==='b') {
+    call.value=''; call.placeholder='Dispatched call #';
+    if (modalItems.length) _autofillCallForMember((document.getElementById('modal-log-for')||{}).value||(loggedInMember?loggedInMember.id:''),'modal-call');
+  }
 }
 function removeModalItem(idx) { modalItems.splice(idx, 1); renderModalItemList(); }
 function renderModalSearch() {
@@ -2427,8 +2453,9 @@ function renderModalSearch() {
   var matches = items.filter(function(it){
     if (_mv) {   // members: only available items + their own (Nov 2026)
       if (['Damaged','Missing','Not Active'].indexOf(it.equipStatus)>=0) return false;
-      var ok = (it.status==='IN' && !it.isCNC) || (it.status==='OUT' && _me && _eqU(it.member)===_me);
+      var ok = it.status==='OUT' || !it.isCNC;   // anything that is out can be brought back
       if (!ok) return false;
+      if (_modalBack() ? it.status!=='OUT' : (modalItems.length && it.status==='OUT' && _eqU(it.member)!==_me)) return false;
     }
     return it.equipStatus!=='Not Active'
       && it.name.toLowerCase().indexOf(q) >= 0
@@ -2438,7 +2465,7 @@ function renderModalSearch() {
   res.style.display = 'block';
  res.innerHTML = matches.map(function(it){
     var isOut = it.status === 'OUT';
-    var badge = _mv ? (isOut?'<span style="font-size:12px;color:#6b7280">mine</span>':'') : '<span style="font-size:12px;font-weight:700;padding:2px 6px;border-radius:8px;margin-left:6px;background:'+(isOut?'#fdecea':'#e8f5e9')+';color:'+(isOut?'#c0392b':'#2e7d32')+'">'+(isOut?'OUT':'IN')+'</span>';
+    var badge = _mv ? (isOut?'<span style="font-size:12px;color:#6b7280">'+(_eqU(it.member)===_me?'mine':'out')+'</span>':'') : '<span style="font-size:12px;font-weight:700;padding:2px 6px;border-radius:8px;margin-left:6px;background:'+(isOut?'#fdecea':'#e8f5e9')+';color:'+(isOut?'#c0392b':'#2e7d32')+'">'+(isOut?'OUT':'IN')+'</span>';
     return '<div onclick="addModalItem('+it.row+')" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#1a3a5c;display:flex;align-items:center;justify-content:space-between">'
       +'<span>'+esc(it.name)+' <span style="color:#6b7280;font-weight:400;font-size:12px">'+esc(it.homeLocation)+'</span></span>'+badge+'</div>';
   }).join('');
@@ -2624,7 +2651,7 @@ function openCheckout(row, action) {
     return;
   }
   if (!document.getElementById('checkout-modal').classList.contains('open')) {
-    modalItems = [];
+    modalItems = []; _modalDir = action==='OUT'?'OUT':'IN'; _modalBackKey='';
     document.getElementById('modal-member').value='';
     document.getElementById('modal-call').value='';
     document.getElementById('modal-ccnc').value='';
@@ -2685,7 +2712,7 @@ function openCheckout(row, action) {
     if (ccncGrp) ccncGrp.style.display  = 'block';
     // Call-number buttons: the call this member is on first, else the open calls.
     var _forUnit = (logForSel && logForSel.value) ? logForSel.value : (loggedInMember ? loggedInMember.id : '');
-    try{ var _mc=document.getElementById('modal-call'); if(_mc && _mc.value!=='SHIFT') _autofillCallForMember(_forUnit, 'modal-call'); }catch(e){}
+    try{ var _mc=document.getElementById('modal-call'); if(_mc && _mc.value!=='SHIFT' && !_modalBack()) _autofillCallForMember(_forUnit, 'modal-call'); }catch(e){}
   }
 }
 function closeModal() {
@@ -2709,7 +2736,7 @@ function updateModalLogForNote() {
     note.style.display = 'none';
   }
   var _cf=document.getElementById('modal-call');
-  if(_cf && _cf.value!=='SHIFT'){ _cf.value=''; try{ _autofillCallForMember(sel.value || (loggedInMember?loggedInMember.id:''), 'modal-call'); }catch(e){} }
+  if(_cf && _cf.value!=='SHIFT' && !_modalBack()){ _cf.value=''; try{ _autofillCallForMember(sel.value || (loggedInMember?loggedInMember.id:''), 'modal-call'); }catch(e){} }
 }
 function toggleCNCNote() {
   var v = document.getElementById('modal-ccnc').value;
@@ -2726,6 +2753,7 @@ function toggleCNCNote() {
   // Move / CNC / In-vehicle keep the item OUT → Check OUT only.
   else if (v==='MOVE' || v==='CNC' || v==='TRUCK') { if (inBtn) inBtn.style.display='none'; }
   if (v==='TRUCK') loadVehiclesIntoPicker();
+  _modalSyncBack();
 }
 // Update the CC option wording based on whether the item(s) are being returned or taken out
 function updateCCLabel() {
@@ -2801,7 +2829,8 @@ function submitCheckout(action) {
   var loggedBy  = null;
   if (logForVal && loggedInMember) { member = logForVal; loggedBy = loggedInMember.id; }
   if(!member) { alert('Please enter your BC member number.'); return; }
-  if(!call   && !hasCobc4) { alert('Please enter the call number.'); return; }
+  var ownCall={}; if(action==='IN') modalItems.forEach(function(i){ ownCall[i.row]=String(i.call||'').trim(); });   // no number typed: each one keeps its own
+  if(!call   && !hasCobc4 && action!=='IN') { alert('Please enter the call number.'); return; }
   if(!ccSel  && !hasCobc4) { alert('Please select CC or CNC.'); return; }
   if(ccSel==='CNC'&&action!=='IN'&&!cncNote&&!hasCobc4) { alert('Please describe where the item is.'); return; }
   // COBC 4 defaults — shift vehicle, no dispatched call
@@ -2824,7 +2853,7 @@ var blocked = [];
   haptic('success'); playSound('success');
   showToast('✓ '+itemsCopy.length+' item'+(itemsCopy.length>1?'s':'')+' checked '+action);
   Promise.all(itemsCopy.map(function(item){
-    return _eqSave({action:'checkInOut',row:item.row,status:action,member:member,call:call,ccSel:ccSel,cncNote:cncNote,loggedBy:loggedBy||null}, item, action);
+    return _eqSave({action:'checkInOut',row:item.row,status:action,member:member,call:call||ownCall[item.row]||'',ccSel:ccSel,cncNote:cncNote,loggedBy:loggedBy||null}, item, action);
   })).then(function(results){
     if (results.some(function(ok){ return !ok; })) return; // unsaved ones are queued with a banner
 
