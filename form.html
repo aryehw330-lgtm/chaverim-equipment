@@ -2131,6 +2131,7 @@ function qrRepSend(){
   .then(function(){
     g('qr-rep-box').style.display='none';
     done.style.background='#e8f5e9'; done.style.color='#2e7d32'; done.textContent='Report sent to dispatch and admins.'; done.style.display='block';
+    try{ if(_qrScannerIsAdmin()) _qrStaffStatusRow(it); }catch(e){}   // OK is no longer lit
   }).catch(function(e){ msg.textContent='Not sent: '+(e instanceof TypeError?'no connection. Try again.':e.message); })
   .finally(function(){ _qrRepBusy=false; btn.disabled=false; btn.textContent='Send report'; });
 }
@@ -4034,7 +4035,7 @@ function _qrStaffStatusRow(it){
   var old=document.getElementById('qr-admin-status'); if(old) old.remove();
   var b=document.getElementById('qr-form-badge'); if(!b||!it) return;
   var cur=it.equipStatus||'OK';
-  var opts=[['OK','✅ OK / Active'],['Damaged','🔧 Damaged'],['Missing','⚠️ Missing'],['Not Active','⛔ Not Active']];
+  var opts=[['OK','✅ OK / Active'],['Not Active','⛔ Not Active']];   // Damaged and Missing go through "Report a problem", so there is a note and staff are told (owner, Dec 26 2026)
   var d=document.createElement('div'); d.id='qr-admin-status';
   d.style.cssText='margin:-6px 0 14px;text-align:center;';
   d.innerHTML='<div style="font-size:12px;color:#6b7280;margin-bottom:6px">Admin — change status</div>'
