@@ -1597,7 +1597,7 @@ function _autofillCallForMember(unitId, fieldId){
       var approvedOnly=mine.filter(function(c){ return c.approved; });
       // Same rule as the in-app logic: exactly one approved live call → fill; else leave blank.
       var fld=document.getElementById(fieldId);
-      if(fld && !(fieldId==='qr-call'&&_qrBack()) && (!fld.value || fld.dataset.auto==='1') && approvedOnly.length===1 && !(fieldId==='qr-call'&&_qrMoveFrom().indexOf(approvedOnly[0].num)>=0)){ fld.value=approvedOnly[0].num; fld.dataset.auto=''; }   // the call they're on wins over the last scan's number
+      if(fld && !(fieldId==='qr-call'&&(_qrBack()||(_qrGeneral&&!qrSelectedNames().length))) && (!fld.value || fld.dataset.auto==='1') && approvedOnly.length===1 && !(fieldId==='qr-call'&&_qrMoveFrom().indexOf(approvedOnly[0].num)>=0)){ fld.value=approvedOnly[0].num; fld.dataset.auto=''; }   // the call they're on wins over the last scan's number
       var _was=_callPicksData[fieldId];
       _callPicksData[fieldId]={live:mine.concat(all.filter(function(c){ return !c.mine; })), u:u, done:(_was&&_was.u===u&&_was.done)||[]};
       _renderCallPicksEq(fieldId);
@@ -3876,8 +3876,6 @@ function qrShowForm() {
     // unless it's COBC 4 (shift vehicle). Same rule: only if on exactly ONE live call.
     if(!isCarItem(_qrName)){
       var _qf=document.getElementById('qr-call');
-      var _lastCall=''; try{ _lastCall=sessionStorage.getItem('qr_last_call')||''; }catch(e){}
-      if(_qf && !_qf.value && _lastCall){ _qf.value=_lastCall; _qf.dataset.auto='1'; }
       if(_qf){
         // Fills the call # (only if blank) and shows the tap-to-pick call buttons.
         _autofillCallForMember(_qrMember.id, 'qr-call');
@@ -3952,19 +3950,21 @@ function qrShowForm() {
   }
 }
 
+// Saved: the call number and everything else on the form is emptied (owner, Dec 27 2026).
+function _qrClearForm(){
+  _qrExtraItems=[]; _qrAutoCC=false; _qrCallKey='';
+  ['qr-call','qr-ccnc','qr-cnc-note','qr-truck-sel','qr-item-search'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=''; });
+  var c=document.getElementById('qr-call'); c.dataset.typed=''; c.dataset.auto='';
+  var r=document.getElementById('qr-item-results'); if(r) r.style.display='none';
+  _renderCallPicksEq('qr-call');
+}
 function qrDone() {
   window._qrSubmitBusy = 0;
   // General mode: reset the form in place so the member can check more items without re-PIN.
   if (_qrGeneral && _qrMember) {
-    _qrExtraItems = []; document.getElementById('qr-call').dataset.typed='';
+    _qrClearForm();
     document.getElementById('qr-confirm').style.display = 'none';
     document.getElementById('qr-form-wrap').style.display = 'block';
-    // Keep the call # — assume they're still working the same call they just signed for.
-    var cc=document.getElementById('qr-ccnc'); if(cc) cc.value='';
-    var cn=document.getElementById('qr-cnc-note'); if(cn) cn.value='';
-    var cw=document.getElementById('qr-cnc-wrap'); if(cw) cw.style.display='none';
-    var s=document.getElementById('qr-item-search'); if(s) s.value='';
-    var r=document.getElementById('qr-item-results'); if(r) r.style.display='none';
     qrRenderItemsList();
     qrToggleCNC();
     window.scrollTo(0,0);
@@ -4153,13 +4153,14 @@ function _qrSync(){
     bIn.style.display=showIn?'block':'none'; bOut.style.display=showIn||blk?'none':'block'; bIn.parentElement.style.gridTemplateColumns='1fr'; }
   else if(_qrGeneral){ bIn.style.display='block'; bOut.style.display='block'; bIn.parentElement.style.gridTemplateColumns='1fr 1fr'; }
   bIn.textContent='✓ Check IN'+n; bOut.textContent=dir==='back'&&forced?'Save':'↓ Check OUT'+n;
-  var key=_qrBack()?'b'+qrSelectedNames().join('|'):'go';
+  var key=_qrBack()?'b'+qrSelectedNames().join('|'):qrSelectedNames().length?'go':'';   // '' = nothing added yet: the form stays empty
   var lb=document.querySelector('#qr-call-lbl span'); if(lb) lb.textContent=key==='go'?'':its.some(function(i){ return String(i.call||'').trim(); })?'(filled in, you can change it)':'';
   if(key!==_qrCallKey){ var was=_qrCallKey; _qrCallKey=key;
     if(call.dataset.typed==='1' && call.value.trim()) _renderCallPicksEq('qr-call');   // a number they typed is never replaced
+    else if(!key){ call.value=''; call.dataset.auto=''; call.placeholder='Tap to pick, or type it'; _renderCallPicksEq('qr-call'); }
     else if(key!=='go'){ var own=its.map(function(i){ return String(i.call||'').trim(); }).filter(function(c,i,a){ return a.indexOf(c)===i; });
       call.value=own.length===1?own[0]:''; call.dataset.auto=''; call.placeholder=own.length>1?'Each item keeps its own call #':'Tap to pick, or type it'; _renderCallPicksEq('qr-call'); }
-    else if(was.charAt(0)==='b'){ var last=''; try{ last=sessionStorage.getItem('qr_last_call')||''; }catch(e){} if(_qrMoveFrom().indexOf(last)>=0) last=''; call.value=last; call.dataset.auto='1'; call.placeholder='Tap to pick, or type it'; if(_qrMember) _autofillCallForMember(_qrMember.id,'qr-call'); }
+    else if(was.charAt(0)==='b' || _qrGeneral){ call.value=''; call.dataset.auto='1'; call.placeholder='Tap to pick, or type it'; if(_qrMember) _autofillCallForMember(_qrMember.id,'qr-call'); }
   }
   var al=document.getElementById('qr-also'); if(!al){ al=document.createElement('div'); al.id='qr-also'; document.getElementById('qr-items-list').insertAdjacentElement('afterend',al); }
   var names=qrSelectedNames(), hide=['Not Active'].concat(_qrScannerIsMember()?['Missing','Damaged']:[]);
@@ -4396,7 +4397,6 @@ function qrSubmit(action) {
   if (_miss.length) _eqTellMissingFound(_miss, member, '', call);
   window._qrSubmitBusy = Date.now();
   var allNames = qrSelectedNames();
-  try{ if(call && action==='OUT' && !_qrBack()) sessionStorage.setItem('qr_last_call', call); }catch(e){}   // an old call from a return is not the next one
   var ownCall={}, keepOwn=_qrBack(); _qrSelItems().forEach(function(i){ ownCall[i.name]=keepOwn?String(i.call||'').trim():''; });
   var total = allNames.length;
   // Instant: confirm on screen right away; the sheet save runs behind it (retries, then a red
@@ -4410,6 +4410,7 @@ function qrSubmit(action) {
   icon.textContent = action==='IN' ? '\u2713' : '\u2193';
   document.getElementById('qr-conf-title').textContent = action==='IN' ? 'Checked IN' : keepOwn ? 'Saved' : 'Checked OUT';
   _qrSelItems().forEach(function(i){ i.call=call||ownCall[i.name]||''; i.status=action; i.member=member; i.isCNC=ccnc==='CNC'; i.cncNote=cncNote; });   // the next scan on this page sees the new state
+  _qrClearForm();
   var det = document.getElementById('qr-conf-detail');
   var baseDetail = total + ' item' + (total>1?'s':'') + ' \u00b7 BC-' + member + (call && call !== 'SHIFT' ? ' \u00b7 Call #' + call : '');
   det.textContent = baseDetail + ' \u00b7 \u23f3 saving\u2026';
